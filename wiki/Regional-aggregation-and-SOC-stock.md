@@ -101,33 +101,21 @@ pixels under an independent-pixel assumption shrinks uncertainty by
 about √625 ≈ 25 ×. (See the caveat below — this number is a *lower
 bound* on the real regional uncertainty.)
 
-## SOC stock — propagating through a formula
+## SOC stock in tonnes
 
-`AggregateDistribution.samples` and `ZonalAggregate.combine()` exist
-so you can express derived quantities without leaving sample space:
+Calculate carbon mass for each pixel and depth before averaging over the region.
+For fine earth with bulk density in t/m³, a layer contributes
+`(SOC_g_per_kg / 1000) * bulk_density * thickness_m` tonnes of carbon per m².
+For example, one hectare at 20 g/kg SOC, 1.3 t/m³ and 0.30 m depth contains
+78 t C. Apply a coarse-fragment correction if your bulk density and volume
+include coarse material.
 
-```python
-AREA_M2 = 1_000_000.0    # 100 ha of cropland under our AOI
-
-stock = agg.combine(
-    lambda soc, bd, depth=0.30, area=AREA_M2:
-        soc * 0.001        # g/kg → kg/kg
-        * bd * 1000.0      # g/cm³ → kg/m³
-        * depth            # m
-        * area,            # m²  →  kg total
-    name="soc_stock_kg",
-)
-
-stock.mean, stock.q05, stock.q95
-# (≈ 8.7e6 kg, ≈ 8.6e6 kg, ≈ 8.8e6 kg)
-```
-
-The lambda is applied element-wise across the 2000 paired draws.
-Defaults on the lambda — `depth=0.30`, `area=AREA_M2` — let you bake
-in constants without leaking them through the aggregation API. The
-returned `AggregateDistribution` carries `.mean`, `.std`, `.q05`,
-`.q50`, `.q95`, `.quantile(q)`, and the raw `.samples` for further
-analysis or plotting.
+Sum the layers at each pixel. For equal-area pixels, pass the resulting
+column stock per m² to `zonal_aggregate`, then multiply each regional draw
+by `n_pixels_used * pixel_area_m2`. For uncertainty, the runnable example
+propagates the means and variances of the products assuming independent SOC and
+bulk-density errors within and across layers. It approximates the resulting
+column distribution as normal before sampling spatially correlated draws.
 
 ## Region inputs
 
@@ -277,28 +265,11 @@ chunk by sub-region instead.
 
 ## End-to-end example
 
-`examples/aoi_soc_stock.py` chains every piece introduced in 0.3 —
-WorldCover land-cover mask → SoilGrids-style mean+Q05+Q95 stack →
-`aggregate_depths` to 0–30 cm → `zonal_aggregate` restricted to
-cropland → `combine` for the SOC stock — on synthetic inputs so it
-runs in under a second with no network access:
-
-```text
-$ python examples/aoi_soc_stock.py
-AOI region pixels:   10,000
-Cropland pixels:     5,000
-Mask coverage:       50.0%
-Cropland area:       50,000,000 m² = 5000.0 ha
-
-SOC mean  (g/kg):    mean= 20.83  Q05= 20.78  Q95= 20.89
-BD  mean  (g/cm³):   mean=  1.364 Q05=  1.362 Q95=  1.365
-
-SOC stock (t/AOI):   mean=    426.2  Q05=    425.0  Q95=    427.4  σ=    0.74
-```
-
-Swap the `build_synthetic_*` helpers for real data loaders
-(`worldcover.fetch_aoi(...)`, rasterio reads of your SoilGrids tiles)
-and the same script becomes a production SOC-stock pipeline.
+Run `python examples/aoi_soc_stock.py` on the synthetic grid. The example
+selects 5,000 cropland pixels of one hectare each. Its seeded estimate for
+the 0–30 cm stock is approximately 425,000 t C, with a 90% interval of
+419,600–430,150 t C. For real data, supply aligned equal-area rasters,
+the appropriate layer thicknesses and uncertainty estimates.
 
 ## See also
 

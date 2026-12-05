@@ -12,7 +12,9 @@ WorldCover-shaped data inline.
 
 from __future__ import annotations
 
-from typing import Any
+import runpy
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
@@ -21,9 +23,92 @@ import pedotri
 from pedotri.uncertainty import Quantiles
 from pedotri.zonal import aggregate_depths, zonal_aggregate
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pedotri.zonal import AggregateDistribution, ZonalAggregate
+
+
+_STOCK_EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "aoi_soc_stock.py"
+aggregate_stock: Callable[..., tuple[ZonalAggregate, AggregateDistribution]] = runpy.run_path(
+    str(_STOCK_EXAMPLE)
+)["aggregate_stock"]
+
 H, W = 80, 80
 WORLDCOVER_CROPLAND = 40
 WORLDCOVER_TREE = 10
+
+
+def test_carbon_stock_in_tonnes_per_hectare() -> None:
+    def layer(values: list[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        mean = np.array([values])
+        return mean, mean, mean
+
+    _, stock = aggregate_stock(
+        {"top": layer([20])},
+        {"top": layer([1.3])},
+        {"top": 0.30},
+        region=np.array([[True]]),
+        pixel_area_m2=10_000,
+        n_samples=3,
+        seed=2,
+    )
+    np.testing.assert_allclose(stock.samples, 78)
+
+    # Soil volume is 1,000 m³ per pixel and layer. Sum each layer's
+    # local carbon mass (10 + 60 + 40 + 10 tonnes).
+    _, stock = aggregate_stock(
+        {"a": layer([10, 30]), "b": layer([20, 10])},
+        {"a": layer([1, 2]), "b": layer([2, 1])},
+        {"a": 0.1, "b": 0.1},
+        region=np.array([[True, True]]),
+        pixel_area_m2=10_000,
+        n_samples=3,
+        seed=2,
+    )
+    np.testing.assert_allclose(stock.samples, 120)
+
+
+def test_stock_integer_concentration_preserves_uncertainty() -> None:
+    density = np.array([[1.3]])
+    bd_layers = {"top": (density, density - 0.1, density + 0.1)}
+    samples = []
+    for dtype in [np.float64, np.int16]:
+        concentration = np.array([[200]], dtype=dtype)
+        agg, stock = aggregate_stock(
+            {"top": (concentration, concentration, concentration)},
+            bd_layers,
+            {"top": 0.30},
+            region=np.array([[True]]),
+            pixel_area_m2=10_000,
+            n_samples=4,
+            seed=2,
+        )
+        assert agg.n_pixels_used == 1
+        samples.append(stock.samples)
+    np.testing.assert_array_equal(samples[0], samples[1])
+
+
+@pytest.mark.parametrize("role", ["soc", "bd", "uncertainty"])
+def test_stock_rejects_broadcastable_layer_shape(role: str) -> None:
+    layer = np.ones((2, 2))
+    short = np.ones((2, 1))
+    with pytest.raises(ValueError, match="shape"):
+        aggregate_stock(
+            {
+                "top": (
+                    short if role == "soc" else layer,
+                    short if role == "uncertainty" else layer,
+                    short if role == "uncertainty" else layer,
+                )
+            },
+            {"top": (short if role == "bd" else layer, layer, layer)},
+            {"top": 0.3},
+            region=np.ones(layer.shape, dtype=bool),
+            pixel_area_m2=10_000,
+            n_samples=1,
+            seed=1,
+        )
 
 
 def _synthetic_layer(
@@ -44,8 +129,8 @@ def _half_cropland_mask() -> np.ndarray:
 # --- Full SOC stock chain -----------------------------------------------
 
 
-def test_full_soc_stock_workflow_independent_runs_match() -> None:
-    """End-to-end determinism: same inputs + seed → identical stock samples."""
+def test_depth_and_zonal_aggregation_independent_runs_match() -> None:
+    """Same depth bands and seed give repeatable regional concentrations."""
     region = np.zeros((H, W), dtype=bool)
     region[H // 2 :, W // 2 :] = True
     mask = _half_cropland_mask()
@@ -76,14 +161,8 @@ def test_full_soc_stock_workflow_independent_runs_match() -> None:
             n_samples=400,
             seed=777,
         )
-        # 1 ha pixels (synthetic), 0.30 m depth, tonnes SOC.
-        pixel_area = 10_000.0
-        stock = agg.combine(
-            lambda soc, bd, depth=0.30, area=pixel_area * agg.n_pixels_used: (
-                soc * 1e-3 * bd * depth * area * 1e-3
-            ),
-        )
-        return stock.mean, stock.q05, stock.q95
+        # Both marginals should be replayable after depth and zonal aggregation.
+        return agg["soc"].mean, agg["bd"].q05, agg["bd"].q95
 
     a = run()
     b = run()
@@ -92,44 +171,19 @@ def test_full_soc_stock_workflow_independent_runs_match() -> None:
 
 def test_full_soc_stock_workflow_qbounds_bracket_mean() -> None:
     region = np.ones((H, W), dtype=bool)
-    soc_mean, soc_q = aggregate_depths(
-        {
-            "0-5cm": _synthetic_layer(24.0, 5.0, seed=31),
-            "5-15cm": _synthetic_layer(22.0, 5.0, seed=32),
-            "15-30cm": _synthetic_layer(19.0, 5.0, seed=33),
-        },
-        {"0-5cm": 5, "5-15cm": 10, "15-30cm": 15},
-    )
-    bd_mean, bd_q = aggregate_depths(
-        {
-            "0-5cm": _synthetic_layer(1.30, 0.15, seed=41),
-            "5-15cm": _synthetic_layer(1.35, 0.15, seed=42),
-            "15-30cm": _synthetic_layer(1.40, 0.15, seed=43),
-        },
-        {"0-5cm": 5, "5-15cm": 10, "15-30cm": 15},
-    )
-
-    agg = zonal_aggregate(
+    mean_soc = np.full((H, W), 20.0)
+    mean_bd = np.full((H, W), 1.3)
+    _, stock = aggregate_stock(
+        {"top": (mean_soc, mean_soc - 2, mean_soc + 2)},
+        {"top": (mean_bd, mean_bd - 0.1, mean_bd + 0.1)},
+        {"top": 0.30},
         region=region,
-        properties={
-            "soc": {"mean": soc_mean, "uncertainty": soc_q},
-            "bd": {"mean": bd_mean, "uncertainty": bd_q},
-        },
+        pixel_area_m2=10_000.0,
         n_samples=600,
         seed=99,
     )
-    pixel_area = 10_000.0
-    stock = agg.combine(
-        lambda soc, bd, depth=0.30, area=pixel_area * agg.n_pixels_used: (
-            soc * 1e-3 * bd * depth * area * 1e-3
-        ),
-    )
     assert stock.q05 < stock.mean < stock.q95
-    # Sanity: stock ≈ soc·bd·0.30·area on the mean inputs.
-    expected_mean = (
-        agg["soc"].mean * 1e-3 * agg["bd"].mean * 0.30 * pixel_area * agg.n_pixels_used * 1e-3
-    )
-    assert stock.mean == pytest.approx(expected_mean, rel=0.02)
+    assert stock.mean == pytest.approx(78 * H * W, rel=0.005)
 
 
 # --- classify_all from the same SoilGrids-like data -----------------------

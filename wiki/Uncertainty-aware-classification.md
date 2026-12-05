@@ -69,19 +69,20 @@ distribution, classifies each, and tallies a full probability table:
 
 ```python
 r = pedotri.classify(
-    sand=27, clay=45,
-    sand_uncertainty=Quantiles(20, 34),
-    clay_uncertainty=Quantiles(38, 52),
+    sand=20, clay=0,
+    sand_uncertainty=9, clay_uncertainty=9,  # standard deviations, percentage points
     classification="USDA",
     method="monte_carlo",
-    n_samples=1000,
+    n_samples=10_000,
     seed=42,
 )
-r.key                          # 'clay'    — modal class
-r.probabilities                # {'clay': 0.842, 'clay_loam': 0.138, ...}
-r.entropy                      # 0.51 nats — how spread the distribution is
-r.confidence                   # 0.842     — modal-class probability
-r.unclassified_probability     # 0.0       — fraction outside any class
+r.key                      # 'silt' is the class at the mean composition
+p = r.probabilities
+modal = max(p, key=p.get) if p else None
+modal                      # 'silt_loam' is the most frequent named class
+r.confidence               # 0.621, the sampled probability of 'silt_loam'
+p[r.key]                   # 0.3681, the sampled probability of 'silt'
+r.unclassified_probability # 0.0, the fraction outside every class
 ```
 
 `entropy` is reported in nats; its maximum is `log(n_classes)`, hit when
@@ -275,10 +276,12 @@ counter-grades, and uncertainty (σ) rises from the center toward the
 edges — so confidence and entropy structure don't just trace class
 boundaries.
 
-**Modal class.** The deterministic classification of the mean: nine
-USDA classes appear across the gradient.
+**Class maps.** The figure below shows the class at each pixel's mean composition
+(``mc.codes``). The current example writes the most frequent sampled class using
+``mc.modal_codes()``. These maps can differ where the input distribution spans
+several classes.
 
-![USDA modal class on the synthetic patch](https://raw.githubusercontent.com/ivanfeanor/pedotri/main/docs/images/uncertainty_demo_class.png)
+![USDA class at the mean composition on the synthetic patch](https://raw.githubusercontent.com/ivanfeanor/pedotri/main/docs/images/uncertainty_demo_class.png)
 
 **Distance-method confidence.** ``Φ(distance / σ_eff)``. Bright pixels
 sit deep inside a class with σ small relative to boundary distance;
@@ -298,8 +301,9 @@ splits two-ways looks different from one that splits four-ways.
 The Monte-Carlo path also writes a **top-5 probability GeoTIFF** with
 ten bands: five class-code bands (``rank_1_class`` … ``rank_5_class``,
 ``uint8`` with ``255`` as nodata) and five probability bands
-(``rank_1_prob_x255`` … ``rank_5_prob_x255``, ``uint8`` scaled
-0–255). Dataset-level tags carry the class-key mapping
+(``rank_1_prob_x254`` … ``rank_5_prob_x254``, ``uint8`` scaled
+0–254 with 255 reserved for missing ranks). Earlier files used a divisor
+of 255. The ``prob_scale`` tag identifies the encoding. Dataset-level tags carry the class-key mapping
 (``class_0`` … ``class_n-1``) and the active ``top_k`` value, so the
 file is self-describing without external metadata. Reproduce all of
 the above with::

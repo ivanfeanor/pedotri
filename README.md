@@ -75,12 +75,15 @@ result.distance  # positive when strictly inside the class polygon
 | `GEPPA`         | France          | sand, clay        | 14      | Baize & Jamagne 1995 (GEPPA-Aisne refinement)      |
 | `HYPRES`        | Europe          | sand, clay        | 5       | Wösten et al. 1999                                 |
 | `KA5`           | Germany         | sand, clay        | 31      | Bodenkundliche Kartieranleitung 5 (full subdivision) |
-| `PTG`           | Poland          | sand, clay        | 6       | Polskie Towarzystwo Gleboznawcze 2008              |
+| `PTG`           | Poland          | sand, clay        | 16      | Polskie Towarzystwo Gleboznawcze 2008, Table 2      |
+| `PTG_LEGACY`    | Poland          | sand, clay        | 6       | Historical pedotri 0.4.1 approximation              |
 | `NORTHCOTE`     | Australia       | sand, clay        | 16      | Northcote 1979 (Factual Key, fine clay subdivisions) |
 | `CHINA`         | China           | sand, clay        | 6       | GB/T 17296-2009 (Chinese national standard)        |
 | `EMBRAPA`       | Brazil          | sand, clay        | 5       | Embrapa, SiBCS 5ª ed. 2018                         |
 | `KACHINSKY`     | Russia / CIS    | physical_clay     | 9       | Качинский 1965 (1-D classification by <0.01 mm fraction) |
 | `RUS2004`       | Russia (current)| physical_clay     | 6       | Шишов и др. 2004 (Russian 2004 6-class "разновидности") |
+
+To reproduce Polish classifications made with pedotri 0.4.1, select `PTG_LEGACY`. For new work, `PTG` gives the published 16 subgroups. [PTG migration and provenance](docs/classifications/builtin.md#using-ptg-results-from-earlier-releases)
 
 ## API for one- and two-axis classifications
 
@@ -239,7 +242,7 @@ pedotri.classify(600, 200, "USDA", units="g/kg")        # g/kg
 pedotri.classify(0.6, 0.2, "USDA", units="g/g")         # mass fraction
 
 # Saxton-Rawls with organic-matter in g/kg
-saxton_rawls(sand=40, clay=20, organic_matter=20, units="g/kg")
+saxton_rawls(sand=400, clay=200, organic_matter=20, units="g/kg")
 ```
 
 The `units=` keyword is accepted by `classify()`, `saxton_rawls()`, `wosten()`, and `psd.convert()`.

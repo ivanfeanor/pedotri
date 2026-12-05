@@ -51,22 +51,14 @@ average. The interval, on the other hand, can widen by an integer
 factor. Whether it should is a function of how spatially correlated
 your data actually is.
 
-## Independent vs correlated — concrete numbers
+## Comparing independent and correlated stock estimates
 
-`examples/aoi_soc_stock.py` runs the same SOC stock calculation in
-both modes on a synthetic 100 × 100 grid:
-
-| Mode | SOC mean (g/kg) | SOC Q05 / Q95 (g/kg) | Stock σ (t) |
-|---|---|---|---|
-| Independent (`correlation_range=None`) | 20.82 | 20.79 / 20.85 | 0.74 |
-| Correlated (`correlation_range=4`) | 20.82 | 20.45 / 21.21 | 5.10 |
-
-Same numerical setup, same RNG seed — only the correlation flag flipped.
-The Q05/Q95 width on the regional mean grows from 0.06 g/kg to 0.76 g/kg
-(13× wider); the SOC stock σ grows from 0.74 t to 5.10 t (7× wider).
-Which one to report depends on what spatial correlation length is
-defensible for your data — see *Picking the right correlation range*
-below.
+In `examples/aoi_soc_stock.py`, use the same inputs and seed and compare
+`aggregate_stock(..., correlation_range=None)` with
+`aggregate_stock(..., correlation_range=4.0)`. The second run gives nearby
+pixels correlated errors in column carbon stock. Inspect the returned
+stock distribution's `.std`, `.q05` and `.q95` in tonnes of carbon.
+Choose the correlation length using evidence for the mapped property.
 
 ## Three correlation kernels
 

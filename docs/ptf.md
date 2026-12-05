@@ -24,6 +24,10 @@ r_compacted.bulk_density    # ~10 % denser than `r.bulk_density`
 r_compacted.saturation      # reduced porosity under compaction
 ```
 
+The regression uses sand and clay as mass fractions and organic matter as a percentage. With 65% sand, 10% clay, and 2.5% organic matter, it gives a field capacity of 0.179 m³/m³ and a saturation of 0.450 m³/m³, matching the rounded sandy-loam example in [Table 3 of Saxton and Rawls (2006)](https://doi.org/10.2136/sssaj2005.0117).
+
+The authors fitted the equations to 1,722 mineral A-horizon samples with up to 8% organic matter, up to 60% clay, and bulk density between 1.0 and 1.8 g/cm³. They advise against applying the regression above 8% organic matter. Values outside the calibration range are extrapolations. If an input yields inconsistent water contents or a nonpositive bulk density, the function raises `InvalidInputError` before estimating conductivity. Air-entry tension is the direct regression estimate and can be negative for sandy samples, as shown in Figure 1D of the paper.
+
 **Reference:** Saxton, K.E. & Rawls, W.J. (2006). *Soil water characteristic estimates by texture and organic matter for hydrologic solutions.* Soil Science Society of America Journal 70(5): 1569–1578.
 
 ## Wösten 1999 / HYPRES
@@ -69,4 +73,4 @@ results = saxton_rawls(
 
 ## Validation
 
-The implementations follow the published regression equations literally. Outputs are in the expected ranges across the full sand-silt-clay simplex (water contents in [0, 1], K_s strictly positive). For specific lab samples, expect deviations of a few hundredths of a unit from published lookup tables — both PTFs were fit to large but finite training sets and remain approximate by construction.
+Tests compare Saxton–Rawls water contents and conductivity against the published Table 3 values. When using either PTF for a field sample, account for the regression's calibration range and compare estimates against measured soil properties when available.

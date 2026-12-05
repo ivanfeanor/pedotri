@@ -42,12 +42,13 @@ Run a normal pedotri workflow, then look at what came back with it:
 
 ```python
 import pedotri
-from pedotri.audit import AuditTrail
+from pedotri.audit import AuditTrail, DataSource
 from pedotri.zonal import zonal_aggregate
 
 agg = zonal_aggregate(
     region=village_polygon,
-    properties={"soc": "soc_mean.tif", "bd": "bd_mean.tif"},
+    properties={"stock_per_m2": {"mean": "column_stock_t_per_m2.tif"}},
+    sources=[DataSource(name="Field survey", version="2024")],
     correlation_range=2000.0,
     n_samples=1000,
     seed=2024,
@@ -60,7 +61,8 @@ print(agg.provenance.parameters["n_samples"])   # 1000
 print(agg.provenance.software["version"])       # '0.4.0' (whatever you've installed)
 
 # combine() inherits an upstream chain:
-stock = agg.combine(lambda soc, bd: soc * 1e-3 * bd * 0.3, name="soc_stock_kg")
+area_m2 = agg.n_pixels_used * pixel_area_m2  # equal-area grid
+stock = agg.combine(lambda stock_per_m2: stock_per_m2 * area_m2, name="soc_stock_tonnes")
 print(stock.provenance.upstream[0].operation)   # back-link to the aggregation
 
 # Export the chain as a single audit document:
@@ -70,9 +72,10 @@ trail.append(stock.provenance)
 trail.to_json("audit.json")
 ```
 
-The JSON file is everything an auditor needs to re-run your numbers,
-modulo the original data files (which the trail records by name +
-version + URL + optional content hash).
+The record includes SHA-256 fingerprints of the aligned mean and standard
+deviation bands, the region and mask selections, and the working grid.
+Use `sources=` for dataset names and versions and `upstream=` for earlier
+operations. Retain the source files and conversion recipe to replay the run.
 
 ## What the standards actually require
 

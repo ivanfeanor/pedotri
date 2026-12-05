@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Scientific results and migration
+
+- Recompute Saxton–Rawls estimates that used organic matter. The regression now uses
+  organic matter in percentage points. Both hydraulic models assume 1% when the
+  caller omits organic matter, including when texture is supplied in g/kg or g/g.
+- Recompute point and raster confidence scores and Monte Carlo probabilities produced
+  with non-percent units. Standard deviations and quantile bounds now follow the input units.
+- Regenerate zonal statistics from rasters containing missing cells. GeoTIFF readers
+  now exclude masked pixels and nodata values. Zonal audit records identify the working
+  arrays, grid and mask, and can link to user-supplied sources and upstream records.
+- Regenerate carbon totals derived from the SOC stock example. Its extra tonnes conversion
+  reduced totals by a factor of 1,000. The recipe now multiplies concentration and bulk
+  density within each pixel and depth before summing the stock.
+- `PTG` now uses the 16 subgroups from the Polish Soil Science Society's 2008 tables.
+  Use `PTG_LEGACY` to reproduce the six-group approximation shipped in 0.4.1.
+  Two corrected vertices in `INTERNATIONAL` change labels near the sand classes.
+- New probability GeoTIFFs encode 100% as 254 and reserve 255 for missing ranks.
+  Read the file's `prob_scale` tag when decoding either generation. Export a Monte Carlo
+  modal map with `result.modal_codes()`. The `codes` field still classifies the mean texture.
+- Point and raster adapters respect declared axis order for custom classifiers. Registered
+  plugins can no longer shadow a built-in implicitly. Direct replacement requires
+  `register_classification(..., overwrite=True)`.
+
 ## [0.4.1] — 2026-05-15
 
 ### Changed

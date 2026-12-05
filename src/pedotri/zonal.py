@@ -31,6 +31,7 @@ spatial-correlation mode is on the 0.4 roadmap.
 
 from __future__ import annotations
 
+import hashlib
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +44,9 @@ from pedotri.grid import TargetGrid, reproject_to_grid
 from pedotri.uncertainty import Quantiles, sigma_from_quantiles
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, KeysView, Mapping
+    from collections.abc import Callable, KeysView, Mapping, Sequence
+
+    from pedotri.audit import DataSource, Provenance
 
 _AGG_WORK_WARN: int = 100_000_000
 _AGG_WORK_BLOCK: int = 1_000_000_000
@@ -146,14 +149,11 @@ class ZonalAggregate:
 
         Example::
 
-            # Aggregate has properties {soc, bd, ph} but the formula
-            # only consumes soc and bd — that's fine.
-            stock = agg.combine(
-                lambda soc, bd, depth=0.30, area=village_area_ha: (
-                    soc * bd * depth * area * 0.1
-                ),  # convert to t/ha
+            # stock_per_m2 is the layer-summed carbon mass per m².
+            total = agg.combine(
+                lambda stock_per_m2: stock_per_m2 * cropland_area_m2,
+                name="soc_stock_tonnes",
             )
-            stock.mean, stock.q05, stock.q95
 
         Functions that use ``**kwargs`` to absorb everything also work;
         they receive every property as a keyword argument.
@@ -206,6 +206,8 @@ def zonal_aggregate(
     confirm: bool = False,
     correlation_range: float | None = None,
     correlation_model: str = "exponential",
+    sources: Sequence[DataSource] = (),
+    upstream: Sequence[Provenance] = (),
 ) -> ZonalAggregate:
     """Aggregate property rasters over an AOI with uncertainty propagation.
 
@@ -280,6 +282,8 @@ def zonal_aggregate(
             ``correlation_range``). See
             :func:`pedotri.uncertainty.sample_correlated_field` for
             the kernel formulas and references.
+        sources: Dataset identities and versions to include in the audit record.
+        upstream: Provenance records for the operations that produced the inputs.
 
     Returns:
         A :class:`ZonalAggregate` with one
@@ -313,18 +317,6 @@ def zonal_aggregate(
     n_eff = int(effective.sum())
     coverage = (n_eff / n_region) if n_region > 0 else 0.0
 
-    if n_eff == 0:
-        empty_samples = np.array([], dtype=np.float64)
-        return ZonalAggregate(
-            properties={
-                nm: AggregateDistribution(samples=empty_samples, n_pixels_used=0, name=nm)
-                for nm in prop_arrays
-            },
-            n_pixels_used=0,
-            mask_coverage=coverage,
-            region_pixels=n_region,
-        )
-
     work = n_eff * n_samples * len(prop_arrays)
     if work > _AGG_WORK_BLOCK and not confirm:
         raise InvalidInputError(
@@ -340,6 +332,21 @@ def zonal_aggregate(
             stacklevel=2,
         )
 
+    aggregate_prov = _build_zonal_provenance(
+        properties=prop_arrays,
+        region=region_mask,
+        mask=mask_arr if mask is not None else None,
+        profile=raster_profile,
+        mask_include=mask_include,
+        n_samples=n_samples,
+        seed=seed,
+        correlation_range=correlation_range,
+        correlation_model=correlation_model,
+        n_eff=n_eff,
+        n_region=n_region,
+        sources=sources,
+        upstream=upstream,
+    )
     rng = seed if isinstance(seed, np.random.Generator) else np.random.default_rng(seed)
     # Translate ``correlation_range`` from CRS units to pixels using the
     # target grid's pixel size, if available. Falls back to the raw
@@ -349,7 +356,9 @@ def zonal_aggregate(
         range_pixels = _correlation_range_in_pixels(correlation_range, raster_profile)
     out_props: dict[str, AggregateDistribution] = {}
     for name, (mean_arr, sigma_arr) in prop_arrays.items():
-        if range_pixels is None:
+        if n_eff == 0:
+            regional_samples = np.empty(0, dtype=np.float64)
+        elif range_pixels is None:
             sub_mean = mean_arr[effective]
             sub_sigma = sigma_arr[effective]
             regional_samples = _aggregate_property(sub_mean, sub_sigma, n_samples, rng)
@@ -367,30 +376,9 @@ def zonal_aggregate(
             samples=regional_samples,
             n_pixels_used=n_eff,
             name=name,
-        )
-
-    aggregate_prov = _build_zonal_provenance(
-        properties_spec=properties,
-        mask=mask,
-        mask_include=mask_include,
-        n_samples=n_samples,
-        seed=seed,
-        correlation_range=correlation_range,
-        correlation_model=correlation_model,
-        n_eff=n_eff,
-        n_region=n_region,
-    )
-    # Plumb the same Provenance back into each AggregateDistribution so
-    # downstream ``combine()`` propagation stays traceable.
-    out_props = {
-        name: AggregateDistribution(
-            samples=dist.samples,
-            n_pixels_used=dist.n_pixels_used,
-            name=dist.name,
             provenance=aggregate_prov,
         )
-        for name, dist in out_props.items()
-    }
+
     return ZonalAggregate(
         properties=out_props,
         n_pixels_used=n_eff,
@@ -421,9 +409,10 @@ def _load_property_stack(
     The first encountered path supplies the working profile if the
     caller didn't pass one.
     """
-    raster_profile = dict(profile) if profile is not None else None
+    raster_profile = (
+        target_grid.to_profile() if target_grid else (dict(profile) if profile else None)
+    )
     arrays: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    reference_shape: tuple[int, ...] | None = None
     # ``effective_grid`` is the working grid every path-based input
     # gets aligned to. When the caller passed ``target_grid=`` we use
     # it from the start; otherwise the first path-loaded profile sets
@@ -435,6 +424,7 @@ def _load_property_stack(
             effective_grid = TargetGrid.from_profile(raster_profile)
         except InvalidInputError:
             effective_grid = None
+    reference_shape: tuple[int, ...] | None = effective_grid.shape if effective_grid else None
 
     def _to_array(name: str, kind: str, item: Any) -> np.ndarray:
         nonlocal raster_profile, reference_shape, effective_grid
@@ -575,7 +565,8 @@ def _read_raster_band(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
             "Install with: pip install 'pedotri[raster]'"
         ) from exc
     with rasterio.open(path) as src:
-        return src.read(1).astype(np.float64), dict(src.profile)
+        band = src.read(1, masked=True).astype(np.float64).filled(np.nan)
+        return band, {**src.profile, "dtype": "float64", "nodata": np.nan}
 
 
 def _resolve_region_mask(
@@ -662,13 +653,7 @@ def _resolve_mask_raster(
             except InvalidInputError:
                 grid = None
             if grid is not None and not grid.matches(raw_prof):
-                # Preserve the source dtype so integer class codes stay
-                # categorical — the helper will pick `nearest` from the
-                # dtype heuristic.
-                src = np.asarray(raw_arr, dtype=np.int64 if mask_include else raw_arr.dtype)
-                src_prof = dict(raw_prof)
-                src_prof["dtype"] = str(src.dtype)
-                arr, _ = reproject_to_grid(src, src_prof, grid)
+                arr, _ = reproject_to_grid(raw_arr, raw_prof, grid, resampling="nearest")
             else:
                 arr = raw_arr
         else:
@@ -681,10 +666,10 @@ def _resolve_mask_raster(
         )
 
     if mask_include is None:
-        return arr.astype(bool)
+        return np.asarray(np.isfinite(arr) & arr.astype(bool), dtype=bool)
 
     allowed = np.asarray(list(mask_include))
-    return np.isin(arr, allowed)
+    return np.asarray(np.isfinite(arr) & np.isin(arr, allowed), dtype=bool)
 
 
 def _filter_kwargs_for_fn(fn: Callable[..., Any], candidates: dict[str, Any]) -> dict[str, Any]:
@@ -779,10 +764,18 @@ def _aggregate_property_correlated(
     return np.asarray(flat[:, mask_flat].mean(axis=1), dtype=np.float64)
 
 
+def _array_digest(values: np.ndarray) -> str:
+    """Hash the working array in contiguous, little-endian order."""
+    buffer = np.ascontiguousarray(values, dtype=values.dtype.newbyteorder("<"))
+    return hashlib.sha256(buffer.data).hexdigest()
+
+
 def _build_zonal_provenance(
     *,
-    properties_spec: dict[str, Any],
-    mask: Any,
+    properties: dict[str, tuple[np.ndarray, np.ndarray]],
+    region: np.ndarray,
+    mask: np.ndarray | None,
+    profile: dict[str, Any] | None,
     mask_include: list[int] | None,
     n_samples: int,
     seed: Any,
@@ -790,16 +783,12 @@ def _build_zonal_provenance(
     correlation_model: str,
     n_eff: int,
     n_region: int,
-) -> Any:
-    """ISO 14067 provenance for one ``zonal_aggregate`` invocation."""
+    sources: Sequence[DataSource],
+    upstream: Sequence[Provenance],
+) -> Provenance:
+    """Identify the aligned numeric inputs, working grid and source records."""
     from pedotri.audit import Provenance
 
-    # Collect upstream provenance from any source-derived inputs the
-    # caller threaded into the call: an ndarray with a .provenance
-    # attribute (e.g. WorldCoverAOI.array → no, that's still a raw
-    # ndarray) — for now we just record the spec shape and the
-    # numerical parameters. Downstream callers can attach explicit
-    # upstream records via Provenance.upstream at the audit-trail level.
     seed_int: int | None
     try:
         seed_int = int(seed) if seed is not None else None
@@ -808,7 +797,21 @@ def _build_zonal_provenance(
     return Provenance(
         operation="pedotri.zonal.zonal_aggregate",
         parameters={
-            "properties": sorted(properties_spec.keys()),
+            "properties": sorted(properties),
+            "property_order": list(properties),
+            "working_arrays_sha256": {
+                name: {"mean": _array_digest(mean), "sigma": _array_digest(sigma)}
+                for name, (mean, sigma) in properties.items()
+            },
+            "region_sha256": _array_digest(region),
+            "mask_sha256": _array_digest(mask) if mask is not None else None,
+            "grid": {
+                "shape": list(region.shape),
+                "crs": str(profile["crs"]) if profile and profile.get("crs") else None,
+                "transform": list(profile["transform"])
+                if profile and profile.get("transform")
+                else None,
+            },
             "mask_supplied": mask is not None,
             "mask_include": list(mask_include) if mask_include else None,
             "n_samples": int(n_samples),
@@ -818,6 +821,8 @@ def _build_zonal_provenance(
             "region_pixels": int(n_region),
         },
         seed=seed_int,
+        sources=list(sources),
+        upstream=list(upstream),
     )
 
 

@@ -23,7 +23,7 @@ from pedotri.errors import InvalidInputError
 from pedotri.geometry import points_in_polygon, signed_distance_to_polygon
 from pedotri.registry import get_classification
 from pedotri.schema import Classification
-from pedotri.units import _convert_inputs
+from pedotri.units import _convert_inputs, _factor_to_percent
 
 if TYPE_CHECKING:
     from pedotri._types import ArrayLike, FloatArray, Locale, ScalarOrArrayLike
@@ -35,8 +35,9 @@ class ClassifyResult:
     """Detailed classification of a single point.
 
     Attributes:
-        key: The matched class's stable key, or ``None`` if no class
-            contains the point.
+        key: Stable key of the class containing the supplied fractions (the
+            mean composition for uncertainty-aware calls), or ``None`` if
+            the point is outside every class.
         name: The localized class name (or ``""`` when key is ``None``).
         group: Coarse grouping of the class (e.g. ``"fine"``) if defined.
         parent: Hierarchical parent class key if defined.
@@ -56,8 +57,11 @@ class ClassifyResult:
             the classification is. For the distance method, this is the
             normal CDF of ``distance / σ_effective`` — points sitting
             many σ inside their class score near 1.0; points on a boundary
-            score 0.5. For the Monte Carlo method, this is the modal-class
-            probability. ``None`` for the deterministic path.
+            score 0.5. For Monte Carlo, this is the highest sampled probability
+            among named classes, which can belong to a different class from
+            ``key``. For nonempty ``p = result.probabilities``, find that class
+            with ``max(p, key=p.get)``. Confidence is zero if every draw is
+            unclassified and ``None`` for deterministic calls.
         unclassified_probability: Fraction of Monte Carlo samples that
             fell outside every class polygon. ``None`` for the distance
             and deterministic paths.
@@ -265,6 +269,7 @@ def classify(
       :class:`~pedotri.uncertainty.Quantiles` (recommended), a scalar
       or array σ, or — for backwards compatibility — a bare
       ``(Q0.05, Q0.95)`` 2-tuple (emits a ``DeprecationWarning``).
+      Supply uncertainties in the same units as the fraction inputs.
       When any uncertainty kwarg is supplied, ``detailed`` is
       automatically promoted to ``True`` so probabilities and
       confidence can be returned, and the function returns a
@@ -333,7 +338,7 @@ def classify(
         fractions = [_convert_inputs(f, units) for f in fractions]
     arrs, scalar = _coerce_fraction_arrays(fractions, cls_obj.axes)
 
-    sigmas = _resolve_uncertainty(uncertainty_kwargs, cls_obj.axes, arrs[0].shape)
+    sigmas = _resolve_uncertainty(uncertainty_kwargs, cls_obj.axes, arrs[0].shape, units)
 
     extras: _Extras
     if sigmas is None:
@@ -384,9 +389,9 @@ def classify_all(
 
     Returns:
         Dict mapping classification key to :class:`ClassifyResult`.
-        1-axis classifications such as ``KACHINSKY`` are skipped (their
-        axis differs from sand/clay), so the result includes only
-        classifications that consume the sand-clay simplex.
+        Results include schemes with two of the sand, silt, and clay axes.
+        Silt is the remainder after subtracting sand and clay. Schemes
+        requiring physical clay or a single axis are skipped.
 
     Example::
 
@@ -403,18 +408,32 @@ def classify_all(
     out: dict[str, ClassifyResult] = {}
     for key in schemes:
         cls_obj = get_classification(key)
-        if len(cls_obj.axes) != 2:
-            continue
-        result = classify(
-            sand=float(sand),
-            clay=float(clay),
-            classification=cls_obj,
-            detailed=True,
-            locale=locale,
-            units=units,
-        )
-        out[key] = result
+        if len(cls_obj.axes) == 2 and "physical_clay" not in cls_obj.axes:
+            out[key] = _classify_sand_clay(float(sand), float(clay), cls_obj, locale, units)
     return out
+
+
+def _classify_sand_clay(
+    sand: float,
+    clay: float,
+    scheme: Classification,
+    locale: Locale | None,
+    units: str,
+) -> ClassifyResult:
+    """Map named mineral fractions into a two-axis scheme for point adapters."""
+    if len(scheme.axes) != 2 or "physical_clay" in scheme.axes:
+        raise InvalidInputError(
+            f"{scheme.key} requires axes {scheme.axes!r}. A sand/clay sample "
+            "can supply two axes from sand, silt and clay."
+        )
+    fractions = {"sand": sand, "clay": clay}
+    if "silt" in scheme.axes:
+        total = 100.0 / _factor_to_percent(units)
+        if not (0 <= sand <= total and 0 <= clay <= total):
+            raise InvalidInputError(f"Sand and clay must each be between 0 and {total:g} {units}.")
+        fractions["silt"] = total - (sand + clay)
+    x, y = scheme.axes
+    return classify(fractions[x], fractions[y], scheme, detailed=True, locale=locale, units=units)
 
 
 # --- Argument parsing ----------------------------------------------------
@@ -755,6 +774,7 @@ def _resolve_uncertainty(
     uncertainty_kwargs: dict[str, Any],
     axes: tuple[str, ...],
     shape: tuple[int, ...],
+    units: str,
 ) -> list[FloatArray] | None:
     """Build per-axis σ arrays in axis order, or return ``None`` if no kwargs.
 
@@ -768,6 +788,7 @@ def _resolve_uncertainty(
     if not uncertainty_kwargs:
         return None
     sigmas: list[FloatArray] = []
+    factor = _factor_to_percent(units)
     for axis in axes:
         raw = uncertainty_kwargs.get(axis)
         if raw is None:
@@ -784,6 +805,7 @@ def _resolve_uncertainty(
                 f"{axis}_uncertainty shape {parsed.shape} cannot broadcast to "
                 f"fraction shape {shape}."
             ) from exc
+        broadcast *= factor
         sigmas.append(broadcast)
     return sigmas
 

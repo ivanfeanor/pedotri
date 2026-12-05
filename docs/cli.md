@@ -10,6 +10,8 @@ List registered classifications:
 
 ```bash
 $ pedotri list
+AVERY
+CHINA
 EMBRAPA
 FAO
 GEPPA
@@ -19,6 +21,10 @@ ISSS
 JAMAGNE
 KA5
 KACHINSKY
+NORTHCOTE
+PTG
+PTG_LEGACY
+RUS2004
 USDA
 ```
 

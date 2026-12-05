@@ -31,6 +31,7 @@ _2D_KEYS = [
     "KA5",
     "NORTHCOTE",
     "PTG",
+    "PTG_LEGACY",
     "CHINA",
     "AVERY",
 ]
@@ -64,6 +65,7 @@ def test_classify_never_raises_in_simplex(key: str, point: tuple[float, float]) 
 _TILING_2D_KEYS = [
     "USDA",
     "FAO",
+    "INTERNATIONAL",
     "ISSS",
     "HYPRES",
     "EMBRAPA",
@@ -75,6 +77,19 @@ _TILING_2D_KEYS = [
     "CHINA",
     "AVERY",
 ]
+
+
+@pytest.mark.parametrize("key", _TILING_2D_KEYS)
+def test_polygons_partition_simplex(key: str) -> None:
+    """Check all polygon interiors, including slivers missed by sampled points."""
+    from shapely import Polygon, union_all
+
+    triangle = Polygon([(0, 0), (100, 0), (0, 100)])
+    polygons = [Polygon(cls.vertices) for cls in pedotri.get_classification(key).classes]
+    assert all(polygon.is_valid for polygon in polygons)
+    covered = union_all(polygons)
+    assert covered.equals(triangle), covered.symmetric_difference(triangle).wkt
+    assert sum(p.area for p in polygons) == pytest.approx(covered.area, abs=1e-8, rel=0)
 
 
 @pytest.mark.parametrize("key", _TILING_2D_KEYS)

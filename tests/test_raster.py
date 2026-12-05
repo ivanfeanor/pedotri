@@ -15,7 +15,7 @@ import pytest
 
 import pedotri
 from pedotri.errors import InvalidInputError, PedotriError
-from pedotri.raster import NODATA_CODE, classify_array
+from pedotri.raster import NODATA_CODE, classify_array, classify_geotiff
 
 FIXTURE_DIR = Path(__file__).parent / "data" / "soilgrids_france"
 
@@ -134,7 +134,7 @@ def test_classify_geotiff_on_soilgrids_tile() -> None:
     GeoTIFF code path when the optional extras are present.
     """
     rasterio = pytest.importorskip("rasterio")
-    from pedotri.raster import classify_geotiff, write_classified_geotiff
+    from pedotri.raster import write_classified_geotiff
 
     codes, keys, profile = classify_geotiff(
         sand=FIXTURE_DIR / "sand_0-5cm_mean.tif",
@@ -183,3 +183,70 @@ def _make_raise_importerror() -> None:
         "pedotri.raster's GeoTIFF helpers require rasterio. "
         "Install with: pip install 'pedotri[raster]'"
     )
+
+
+def test_geotiff_respects_explicit_mask_without_nodata(tmp_path: Path) -> None:
+    rio = pytest.importorskip("rasterio")
+    from rasterio.transform import from_origin
+
+    for name, value in (("sand", 40), ("clay", 20)):
+        with rio.open(
+            tmp_path / f"{name}.tif",
+            "w",
+            driver="GTiff",
+            width=2,
+            height=1,
+            count=1,
+            dtype="uint8",
+            transform=from_origin(1.0, 3.0, 1.0, 1.0),
+            crs="EPSG:4326",
+        ) as dst:
+            dst.write(np.full((1, 2), value, dtype="uint8"), 1)
+            if name == "clay":
+                dst.write_mask(np.array([[255, 0]], dtype="uint8"))
+    codes, keys, _ = classify_geotiff(
+        tmp_path / "sand.tif", tmp_path / "clay.tif", classification="USDA"
+    )
+    assert keys[codes[0, 0]] == "loam"
+    assert codes[0, 1] == NODATA_CODE
+
+
+def test_swapped_sand_clay_axes_use_named_inputs_for_all_methods() -> None:
+    from dataclasses import replace
+
+    from pedotri.raster import classify_array_with_uncertainty
+
+    usda = pedotri.get_classification("USDA")
+    classes = []
+    for cls in usda.classes:
+        assert cls.vertices is not None
+        classes.append(replace(cls, vertices=cls.vertices[:, ::-1]))
+    swapped = replace(usda, axes=("clay", "sand"), classes=tuple(classes))
+    sand, clay = np.array([[75.0]]), np.array([[10.0]])
+    codes, keys = classify_array(sand, clay, classification=swapped)
+    assert keys[codes.item()] == "sandy_loam"
+    for method in ("distance", "monte_carlo"):
+        result, expected = [
+            classify_array_with_uncertainty(
+                sand,
+                clay,
+                classification=scheme,
+                method=method,
+                sand_uncertainty=7,
+                clay_uncertainty=2,
+                seed=4,
+            )
+            for scheme in (swapped, usda)
+        ]
+        np.testing.assert_array_equal(result.codes, expected.codes)
+        np.testing.assert_allclose(result.modal_confidence(), expected.modal_confidence())
+        if method == "monte_carlo":
+            np.testing.assert_array_equal(result.top_k_codes, expected.top_k_codes)
+
+
+def test_raster_rejects_unavailable_physical_clay_axis() -> None:
+    from dataclasses import replace
+
+    cls = replace(pedotri.get_classification("USDA"), axes=("sand", "physical_clay"))
+    with pytest.raises(PedotriError, match="sand.*clay"):
+        classify_array(np.array([60.0]), np.array([15.0]), classification=cls)

@@ -1,16 +1,15 @@
-# PTG — Polish Society of Soil Science textural classification (2008).
-#
-# Six broad classes per Polskie Towarzystwo Gleboznawcze 2008
-# *Klasyfikacja uziarnienia gleb i utworów mineralnych*. Native locale
-# is Polish; class names also provided in English / German / Russian /
-# French / Spanish / Portuguese for international use.
+# PTG 2008, Table 2 and Figure 1. Coordinates are (sand %, clay %).
+# Use the published inequalities with silt = 100 - sand - clay. For
+# example, silt + 2 * clay = 10 intersects the base at (90, 0) and
+# the zero-silt edge at (95, 5). Class order resolves shared edges.
 
 [meta]
 key = "PTG"
 axes = ["sand", "clay"]
 default_locale = "pl"
-reference = "Polskie Towarzystwo Gleboznawcze (2008). Klasyfikacja uziarnienia gleb i utworów mineralnych — PTG 2008. Roczniki Gleboznawcze 60(2): 5-16."
-description = "Polish national textural classification (PTG 2008). Six broad classes, with names native to Polish pedology (piasek / glina / ił)."
+reference = "Polskie Towarzystwo Gleboznawcze (2009). Klasyfikacja uziarnienia gleb i utworów mineralnych – PTG 2008. Roczniki Gleboznawcze 60(2), 5–16, Table 2 and Figure 1."
+url = "https://ssa.ptgleb.pl/wp-content/uploads/pdf/2009-60-2/2009-60-2-s-5-16.pdf"
+description = "Sixteen PTG 2008 texture subgroups for mineral fine earth. Sand 0.05–2 mm, silt 0.002–0.05 mm, clay ≤0.002 mm."
 
 [meta.names]
 pl = "PTG (Polskie Towarzystwo Gleboznawcze)"
@@ -24,7 +23,7 @@ pt = "PTG (Sociedade Polonesa de Pedologia)"
 [[class]]
 key = "pl"
 group = "coarse"
-vertices = [[85, 0], [100, 0], [95, 5], [85, 5]]
+vertices = [[90, 0], [100, 0], [95, 5]]
 [class.names]
 pl = "piasek luźny"
 en = "loose sand"
@@ -36,8 +35,16 @@ pt = "areia solta"
 
 [[class]]
 key = "ps"
-group = "moderately_coarse"
-vertices = [[65, 0], [85, 0], [95, 5], [85, 15], [65, 15]]
+group = "coarse"
+vertices = [[85, 0], [90, 0], [95, 5], [90, 10]]
+[class.names]
+pl = "piasek słabogliniasty"
+en = "weakly loamy sand"
+
+[[class]]
+key = "pg"
+group = "coarse"
+vertices = [[70, 0], [85, 0], [90, 10], [85, 15]]
 [class.names]
 pl = "piasek gliniasty"
 en = "loamy sand"
@@ -50,7 +57,7 @@ pt = "areia franca"
 [[class]]
 key = "gp"
 group = "moderately_coarse"
-vertices = [[50, 0], [65, 0], [65, 15], [85, 15], [70, 30], [50, 30]]
+vertices = [[50, 0], [70, 0], [85, 15], [80, 20], [65, 20], [65, 7], [43, 7]]
 [class.names]
 pl = "glina piaszczysta"
 en = "sandy loam"
@@ -62,8 +69,8 @@ pt = "franco arenoso"
 
 [[class]]
 key = "gl"
-group = "medium"
-vertices = [[0, 0], [50, 0], [50, 30], [0, 30]]
+group = "moderately_coarse"
+vertices = [[52, 7], [65, 7], [65, 20], [52, 20]]
 [class.names]
 pl = "glina lekka"
 en = "light loam"
@@ -74,27 +81,89 @@ ru = "лёгкий суглинок"
 pt = "franco leve"
 
 [[class]]
-key = "gc"
+key = "gpi"
 group = "moderately_fine"
-vertices = [[0, 30], [70, 30], [50, 50], [0, 50]]
+vertices = [[52, 20], [80, 20], [65, 35], [45, 35], [45, 27]]
 [class.names]
-pl = "glina ciężka"
-en = "heavy loam"
-de = "schwerer Lehm"
-fr = "limon lourd"
-es = "franco pesado"
-ru = "тяжёлый суглинок"
-pt = "franco pesado"
+pl = "glina piaszczysto-ilasta"
+en = "sandy clay loam"
 
 [[class]]
-key = "i"
-group = "fine"
-vertices = [[0, 50], [50, 50], [0, 100]]
+key = "gz"
+group = "medium"
+vertices = [[43, 7], [52, 7], [52, 20], [45, 27], [23, 27]]
 [class.names]
-pl = "ił"
+pl = "glina zwykła"
+en = "loam"
+
+[[class]]
+key = "pyg"
+group = "medium"
+vertices = [[20, 0], [50, 0], [38, 12], [8, 12]]
+[class.names]
+pl = "pył gliniasty"
+en = "loamy silt"
+
+[[class]]
+key = "pyz"
+group = "medium"
+vertices = [[0, 0], [20, 0], [8, 12], [0, 12]]
+[class.names]
+pl = "pył zwykły"
+en = "silt"
+
+[[class]]
+key = "pyi"
+group = "medium"
+vertices = [[0, 12], [38, 12], [23, 27], [0, 27]]
+[class.names]
+pl = "pył ilasty"
+en = "clayey silt"
+
+[[class]]
+key = "ip"
+group = "fine"
+vertices = [[45, 35], [65, 35], [45, 55]]
+[class.names]
+pl = "ił piaszczysty"
+en = "sandy clay"
+
+[[class]]
+key = "gi"
+group = "moderately_fine"
+vertices = [[20, 27], [45, 27], [45, 40], [20, 40]]
+[class.names]
+pl = "glina ilasta"
+en = "clay loam"
+
+[[class]]
+key = "gpyi"
+group = "moderately_fine"
+vertices = [[0, 27], [20, 27], [20, 40], [0, 40]]
+[class.names]
+pl = "glina pylasto-ilasta"
+en = "silty clay loam"
+
+[[class]]
+key = "iz"
+group = "fine"
+vertices = [[20, 40], [45, 40], [45, 55], [40, 60], [0, 60]]
+[class.names]
+pl = "ił zwykły"
 en = "clay"
-de = "Ton"
-fr = "argile"
-es = "arcilla"
-ru = "глина"
-pt = "argila"
+
+[[class]]
+key = "ipy"
+group = "fine"
+vertices = [[0, 40], [20, 40], [0, 60]]
+[class.names]
+pl = "ił pylasty"
+en = "silty clay"
+
+[[class]]
+key = "ic"
+group = "fine"
+vertices = [[0, 60], [40, 60], [0, 100]]
+[class.names]
+pl = "ił ciężki"
+en = "heavy clay"

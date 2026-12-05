@@ -283,14 +283,6 @@ def reproject_to_grid(
             f"match array shape {array.shape}."
         )
 
-    if target.matches(source_profile):
-        # Already on the target grid — return verbatim. Saves the
-        # rasterio.warp round-trip and preserves byte identity for
-        # cache hits on the audit-trail path.
-        out_profile = dict(source_profile)
-        out_profile.update(target.to_profile(dtype=str(array.dtype)))
-        return array.copy(), out_profile
-
     resampling_name = resampling or _default_resampling(array.dtype, source_profile, target)
     if resampling_name not in RESAMPLING_METHODS:
         raise InvalidInputError(
@@ -307,6 +299,15 @@ def reproject_to_grid(
     if src_nodata_eff is not None and not _is_nodata_compatible(src_nodata_eff, array.dtype):
         src_nodata_eff = None
     dst_nodata_eff = dst_nodata if dst_nodata is not None else src_nodata_eff
+
+    if target.matches(source_profile):
+        out = array.copy()
+        if src_nodata_eff is not None and dst_nodata is not None:
+            missing = np.isnan(array) if np.isnan(src_nodata_eff) else array == src_nodata_eff
+            out[missing] = dst_nodata
+        out_profile = dict(source_profile)
+        out_profile.update(target.to_profile(dtype=str(array.dtype), nodata=dst_nodata_eff))
+        return out, out_profile
 
     out = np.empty((target.height, target.width), dtype=array.dtype)
     reproject(

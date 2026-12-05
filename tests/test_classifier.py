@@ -175,3 +175,29 @@ def test_classify_all_silently_skips_1axis_when_listed() -> None:
     """Explicitly listing a 1-axis classification is silently skipped, not an error."""
     out = pedotri.classify_all(sand=27, clay=45, schemes=["USDA", "KACHINSKY", "FAO"])
     assert set(out) == {"USDA", "FAO"}
+
+
+@pytest.mark.parametrize(("units", "scale"), [("%", 1.0), ("g/kg", 10.0), ("g/g", 0.01)])
+def test_classify_all_derives_silt_and_skips_unavailable_axes(units: str, scale: float) -> None:
+    def register(key: str, axes: list[str]) -> None:
+        pedotri.register_classification(
+            {
+                "meta": {"key": key, "axes": axes},
+                "class": [{"key": "match", "vertices": [[0, 0], [60, 0], [0, 60]]}],
+            }
+        )
+
+    register("SILT_TEST", ["silt", "clay"])
+    register("PHYSICAL_TEST", ["sand", "physical_clay"])
+    try:
+        results = pedotri.classify_all(70 * scale, 10 * scale, units=units)
+        assert results["SILT_TEST"].key == "match"
+        boundary = pedotri.classify_all(80 * scale, 20 * scale, schemes=["SILT_TEST"], units=units)
+        assert boundary["SILT_TEST"].key == "match"
+        with pytest.raises(InvalidInputError, match="Sand and clay"):
+            pedotri.classify_all(-scale, 20 * scale, schemes=["SILT_TEST"], units=units)
+        assert "PHYSICAL_TEST" not in results
+        assert "USDA" in results
+    finally:
+        pedotri.unregister_classification("SILT_TEST")
+        pedotri.unregister_classification("PHYSICAL_TEST")

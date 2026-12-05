@@ -403,15 +403,15 @@ def test_write_probability_stack_round_trip(tmp_path: Path) -> None:
         tags = src.tags()
         bands = src.read()
     assert descriptions[0] == "rank_1_class"
-    assert descriptions[5] == "rank_1_prob_x255"
+    assert descriptions[5] == "rank_1_prob_x254"
     assert tags["top_k"] == "5"
     assert tags["class_0"] == r.keys[0]
     # Rank-1 codes recovered after the nodata remap.
     rank1_codes = np.where(bands[0] == 255, NODATA_CODE, bands[0].astype(np.int16))
     np.testing.assert_array_equal(rank1_codes, r.top_k_codes[0])
     # Probabilities round-trip to within the uint8 quantization step.
-    rank1_probs = bands[5].astype(np.float32) / 255.0
-    np.testing.assert_allclose(rank1_probs, r.top_k_probs[0], atol=1.0 / 255.0)
+    rank1_probs = bands[5].astype(np.float32) / 254.0
+    np.testing.assert_allclose(rank1_probs, r.top_k_probs[0], atol=1.0 / 254.0)
 
 
 def test_probability_stack_rejects_shape_mismatch(tmp_path: Path) -> None:
@@ -637,3 +637,140 @@ def test_classify_geotiff_with_uncertainty_single_sigma_path(tmp_path: Path) -> 
     assert finite.size == result.confidence.size
     assert (finite >= 0.0).all()
     assert (finite <= 1.0).all()
+
+
+def test_modal_codes_and_confidence_agree_near_class_boundary() -> None:
+    result = classify_array_with_uncertainty(
+        np.array([[20.0, np.nan]]),
+        np.zeros((1, 2)),
+        sand_uncertainty=9,
+        clay_uncertainty=9,
+        classification="USDA",
+        method="monte_carlo",
+        n_samples=10_000,
+        seed=42,
+    )
+    assert result.keys[result.codes[0, 0]] == "silt"
+    modal = result.modal_codes()
+    assert result.keys[modal[0, 0]] == "silt_loam"
+    assert result.modal_confidence()[0, 0] == result.class_probability("silt_loam")[0, 0]
+    assert modal[0, 1] == NODATA_CODE
+    assert np.isnan(result.modal_confidence()[0, 1])
+
+
+@pytest.mark.parametrize("method", ["distance", "monte_carlo"])
+def test_empty_region_preserves_output_bands(method: str) -> None:
+    result = classify_array_with_uncertainty(
+        np.array([[np.nan]]), np.zeros((1, 1)), classification="USDA", method=method
+    )
+    assert result.modal_codes().item() == NODATA_CODE
+    assert np.isnan(result.modal_confidence()).all()
+
+
+@pytest.mark.parametrize("method", ["distance", "monte_carlo"])
+@pytest.mark.parametrize(("units", "scale"), [("g/kg", 10.0), ("g/g", 0.01)])
+def test_uncertainty_units_match_percent(method: str, units: str, scale: float) -> None:
+    sand = np.array([[40.0]])
+    clay = np.array([[20.0]])
+
+    def classify_in(unit: str, factor: float) -> Any:
+        return classify_array_with_uncertainty(
+            sand * factor,
+            clay * factor,
+            sand_uncertainty=Quantiles((sand - 8) * factor, (sand + 8) * factor),
+            clay_uncertainty=5 * factor,
+            classification="USDA",
+            units=unit,
+            method=method,
+            seed=14,
+        )
+
+    original = classify_in("%", 1.0)
+    converted = classify_in(units, scale)
+    np.testing.assert_allclose(converted.modal_confidence(), original.modal_confidence())
+
+
+def test_rank_probability_encoding_preserves_certainty_and_missing_slots(tmp_path: Path) -> None:
+    rio = pytest.importorskip("rasterio")
+    path = tmp_path / "ranks.tif"
+    write_probability_stack_geotiff(
+        path,
+        np.array([[[0, -1, 0]]]),
+        np.array([[[1.0, 0.0, 0.0]]]),
+        keys=["a"],
+        profile=_make_profile((1, 3)),
+    )
+    with rio.open(path) as src:
+        probabilities = src.read(2, masked=True)
+        assert probabilities.mask.tolist() == [[False, True, False]]
+        assert probabilities.compressed().tolist() == [254, 0]
+        assert src.tags()["prob_scale"] == "uint8 / 254"
+
+
+@pytest.mark.parametrize("method", ["distance", "monte_carlo"])
+@pytest.mark.parametrize("quantiles", [False, True])
+def test_masked_uncertainty_band_excludes_pixel(
+    tmp_path: Path, method: str, quantiles: bool
+) -> None:
+    rio = pytest.importorskip("rasterio")
+    profile = _make_profile((1, 2))
+    for name, value in (("sand", 40), ("clay", 20), ("lower", 15), ("upper", 25)):
+        with rio.open(tmp_path / f"{name}.tif", "w", **profile) as dst:
+            dst.write(np.full((1, 2), value, dtype="float64"), 1)
+            if name == "upper":
+                dst.write_mask(np.array([[255, 0]], dtype="uint8"))
+    band = tmp_path / "upper.tif"
+    uncertainty = (tmp_path / "lower.tif", band) if quantiles else band
+    result = classify_geotiff_with_uncertainty(
+        tmp_path / "sand.tif",
+        tmp_path / "clay.tif",
+        clay_uncertainty=uncertainty,
+        classification="USDA",
+        method=method,
+        seed=13,
+    )
+    assert result.codes[0, 0] != NODATA_CODE
+    assert result.codes[0, 1] == NODATA_CODE
+    assert np.isnan(result.modal_confidence()[0, 1])
+
+
+@pytest.mark.parametrize(
+    ("top_k", "chunk_pixels", "n_samples"),
+    [(0, 1, 1), (1, 0, 1), (1, 1, 0)],
+    ids=["top_k", "chunk_pixels", "n_samples"],
+)
+def test_monte_carlo_requires_positive_dimensions(
+    top_k: int,
+    chunk_pixels: int,
+    n_samples: int,
+) -> None:
+    with pytest.raises(InvalidInputError, match="positive"):
+        classify_array_with_uncertainty(
+            np.array([[np.nan]]),
+            np.array([[5.0]]),
+            classification="USDA",
+            method="monte_carlo",
+            top_k=top_k,
+            chunk_pixels=chunk_pixels,
+            n_samples=n_samples,
+        )
+
+
+def test_modal_confidence_when_every_draw_is_unclassified() -> None:
+    from dataclasses import replace
+
+    import pedotri
+
+    usda = pedotri.get_classification("USDA")
+    clay_only = replace(usda, classes=(usda.class_by_key("clay"),))
+    result = classify_array_with_uncertainty(
+        np.array([[80.0, np.nan]]),
+        np.array([[10.0, 10.0]]),
+        classification=clay_only,
+        method="monte_carlo",
+        n_samples=8,
+        seed=42,
+    )
+    np.testing.assert_array_equal(result.modal_codes(), [[NODATA_CODE, NODATA_CODE]])
+    assert np.isnan(result.modal_confidence()).all()
+    np.testing.assert_equal(result.unclassified_probability, [[1.0, np.nan]])

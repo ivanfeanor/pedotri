@@ -126,6 +126,42 @@ def test_zonal_aggregate_records_provenance() -> None:
     assert agg["soc"].provenance is prov
 
 
+def test_zonal_provenance_identifies_values_mask_grid_and_upstream() -> None:
+    from rasterio.transform import from_origin
+
+    parent = Provenance(operation="source.survey")
+    src = DataSource(name="Survey", version="1")
+    region = np.ones((1, 2), dtype=bool)
+
+    def run(value: int, mask: list[bool], x: int = 0) -> Provenance:
+        result = zonal_aggregate(
+            region=region,
+            properties={"soc": {"mean": np.full((1, 2), value)}},
+            mask=np.array([mask]),
+            n_samples=1,
+            seed=1,
+            sources=[src],
+            upstream=[parent],
+            profile={
+                "crs": "EPSG:4326",
+                "transform": from_origin(x, 2, 1, 1),
+                "height": 1,
+                "width": 2,
+            },
+        )
+        assert isinstance(result.provenance, Provenance)
+        return result.provenance
+
+    base = run(10, [True, False])
+    assert base.sources == [src]
+    assert base.upstream == [parent]
+    assert base.parameters == run(10, [True, False]).parameters
+    assert base.parameters != run(75, [True, False]).parameters
+    assert base.parameters != run(10, [False, True]).parameters
+    assert base.parameters != run(10, [True, False], x=1).parameters
+    assert run(10, [False, False]).parameters["n_pixels_used"] == 0
+
+
 def test_combine_records_upstream_chain() -> None:
     shape = (10, 10)
     region = np.ones(shape, dtype=bool)

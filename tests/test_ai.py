@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -379,3 +380,53 @@ def test_result_dataclasses_have_to_dict() -> None:
     w = wosten(60, 30, 10, organic_matter=2.5, bulk_density=1.4)
     assert isinstance(w.to_dict(), dict)
     assert w.to_dict()["theta_r"] == 0.01
+
+
+@pytest.mark.parametrize("tool", ["saxton_rawls", "wosten"])
+def test_tool_default_om_in_lab_units(tool: str) -> None:
+    samples = {"sand": 600, "clay": 100, "units": "g/kg"}
+    if tool == "wosten":
+        samples["silt"] = 300
+    assert ai.run(tool, samples) == ai.run(tool, {**samples, "organic_matter": 10})
+
+
+def test_render_diagram_falls_back_when_matplotlib_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    result = ai.run("render_diagram", {"classification": "USDA"})
+    assert result["format"] == "svg"
+    assert result["content"].startswith("<svg")
+
+
+@pytest.mark.parametrize("tool", ["classify_soil", "classify_point"])
+def test_tool_uses_declared_axis_order(tool: str) -> None:
+    custom = pedotri.register_classification(
+        {
+            "meta": {"key": "CLAY_SAND_TEST", "axes": ["clay", "sand"]},
+            "class": [{"key": "sandy", "vertices": [[0, 50], [40, 50], [0, 100]]}],
+        }
+    )
+    try:
+        result = ai.run(tool, {"sand": 60, "clay": 10, "classification": custom.key})
+        assert result["key"] == "sandy"
+    finally:
+        pedotri.unregister_classification(custom.key)
+
+
+def test_classify_point_requires_measured_axes_for_uncertainty() -> None:
+    custom = pedotri.register_classification(
+        {
+            "meta": {"key": "SILT_CLAY_TEST", "axes": ["silt", "clay"]},
+            "class": [{"key": "match", "vertices": [[0, 0], [60, 0], [0, 60]]}],
+        }
+    )
+    try:
+        args = {"sand": 70, "clay": 10, "classification": custom.key}
+        assert ai.run("classify_point", args)["key"] == "match"
+        assert ai.run("classify_soil", args)["key"] == "match"
+        result = ai.run("classify_point", {**args, "clay_q05": 5, "clay_q95": 15})
+        assert result["error"] == "InvalidInputError"
+        assert "sand and clay axes" in result["message"]
+    finally:
+        pedotri.unregister_classification(custom.key)

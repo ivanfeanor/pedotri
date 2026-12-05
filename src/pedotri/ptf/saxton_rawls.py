@@ -11,7 +11,7 @@ The implementation follows the equations in:
     Soil Science Society of America Journal, 70(5): 1569-1578.
 
 Inputs are *percentages* (0-100) to match :func:`pedotri.classify`;
-the formulas use fractions internally.
+the regressions use fractional sand and clay and percent organic matter.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ class SaxtonRawlsResult:
 def saxton_rawls(
     sand: float | int,
     clay: float | int,
-    organic_matter: float | int = ...,
+    organic_matter: float | int | None = ...,
     *,
     density_factor: float = ...,
     units: str = ...,
@@ -87,7 +87,7 @@ def saxton_rawls(
 def saxton_rawls(
     sand: ArrayLike,
     clay: ArrayLike,
-    organic_matter: ArrayLike | float | int = ...,
+    organic_matter: ArrayLike | float | int | None = ...,
     *,
     density_factor: float = ...,
     units: str = ...,
@@ -97,7 +97,7 @@ def saxton_rawls(
 def saxton_rawls(
     sand: ScalarOrArrayLike,
     clay: ScalarOrArrayLike,
-    organic_matter: ScalarOrArrayLike = 1.0,
+    organic_matter: ScalarOrArrayLike | None = None,
     *,
     density_factor: float = 1.0,
     units: str = "%",
@@ -110,8 +110,8 @@ def saxton_rawls(
         clay: Clay fraction. Default units: percent in [0, 100]. Scalar
             or array-like.
         organic_matter: Organic-*matter* fraction (not organic carbon —
-            see note below). Default units: percent in [0, 100]. Default
-            value 1.0 % which is typical for agricultural mineral soils.
+            see note below). Default is 1.0 %. The regression was fitted
+            to mineral topsoils with at most 8 % organic matter.
         density_factor: Compaction-adjustment multiplier on the
             regression's normal bulk density (Saxton & Rawls 2006,
             Eq. 6-7). Default ``1.0`` matches the original regression
@@ -131,7 +131,8 @@ def saxton_rawls(
 
     Raises:
         InvalidInputError: If inputs are out of range or have mismatched
-            shapes, or if ``units`` is unknown.
+            shapes, if the predicted water contents are physically inconsistent,
+            or if ``units`` is unknown.
 
     Note:
         Saxton-Rawls 2006 expects organic *matter*, but most lab reports
@@ -139,15 +140,20 @@ def saxton_rawls(
         :func:`pedotri.units.organic_carbon_to_organic_matter` (Van
         Bemmelen factor 1.724) before calling.
     """
+    if not np.isfinite(density_factor) or density_factor <= 0:
+        raise InvalidInputError("density_factor must be finite and positive.")
     if units != "%":
         sand = _convert_inputs(sand, units)
         clay = _convert_inputs(clay, units)
-        organic_matter = _convert_inputs(organic_matter, units)
+        if organic_matter is not None:
+            organic_matter = _convert_inputs(organic_matter, units)
+    if organic_matter is None:
+        organic_matter = 1.0  # default in percent for all input units
     sand_arr, clay_arr, om_arr, scalar = _coerce(sand, clay, organic_matter)
 
     s = sand_arr / 100.0
     c = clay_arr / 100.0
-    om = om_arr / 100.0
+    om = om_arr
 
     # --- θ_1500: water content at 1500 kPa (permanent wilting point) ---
     theta_1500t = (
@@ -186,10 +192,19 @@ def saxton_rawls(
     bulk_density_normal = (1.0 - theta_s_normal) * 2.65
 
     # --- Apply density-factor compaction correction (Eq. 6-8) ---
-    bulk_density = bulk_density_normal * density_factor
+    with np.errstate(over="ignore"):
+        bulk_density = bulk_density_normal * density_factor
     theta_s = 1.0 - bulk_density / 2.65
     # θ_33 shifts proportionally to the saturation loss (Eq. 8).
     theta_33 = theta_33 - 0.2 * (theta_s_normal - theta_s)
+
+    valid = (theta_1500 > 0) & (theta_1500 < theta_33) & (theta_33 < theta_s) & (theta_s < 1)
+    if not np.all(valid):
+        raise InvalidInputError(
+            "Saxton-Rawls predicts nonphysical water contents for this input. "
+            "Expected 0 < wilting point < field capacity < saturation < 1. "
+            "Check texture, organic matter units and density_factor."
+        )
 
     # --- Saturated hydraulic conductivity K_s (mm/h) ---
     # B is the slope of the moisture-tension curve in log-log space

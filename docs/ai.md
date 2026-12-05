@@ -4,11 +4,12 @@ pedotri ships first-class tool wrappers and a Model Context Protocol server so l
 
 ## What's available
 
-Eight tools cover the user-facing surface:
+Available tools include the following.
 
 | Tool                    | What it does                                        |
 |-------------------------|-----------------------------------------------------|
 | `classify_soil`         | 2-D sand-clay classification (USDA, FAO, …)         |
+| `classify_point`        | Point classification with optional uncertainty or SoilGrids coordinates |
 | `classify_soil_1d`      | Single-axis classification (Kachinsky)              |
 | `list_classifications`  | Discovery of every registered classification        |
 | `classification_info`   | Axes, classes, reference, locales for one classifier |
@@ -18,6 +19,11 @@ Eight tools cover the user-facing surface:
 | `render_diagram`        | Standalone SVG texture diagram                      |
 
 All tools accept JSON inputs and return JSON results. Errors come back as structured envelopes (`{"error": "InvalidInputError", "message": "..."}`) — never as raised exceptions — so an agent loop can recover without parsing English error strings.
+
+With `classify_point`, `key` is the class at the mean composition. For Monte Carlo,
+`confidence` gives the probability of the most frequent named class. Given
+`p = result["probabilities"]`, use `max(p, key=p.get) if p else None` to identify
+that class. The mapping is empty when every draw is unclassified.
 
 ## Anthropic / OpenAI tool use
 
@@ -71,7 +77,7 @@ On macOS, edit `~/Library/Application Support/Claude/claude_desktop_config.json`
 
 (On Windows, the file is at `%APPDATA%\Claude\claude_desktop_config.json`.)
 
-Restart Claude Desktop. The eight pedotri tools appear in every conversation and Claude can call them while reasoning about soil samples.
+Restart Claude Desktop. The pedotri tools appear in every conversation and Claude can call them while reasoning about soil samples.
 
 ## Layered validation
 
@@ -97,7 +103,7 @@ result = pedotri.ai.run(
     "saxton_rawls",
     {"sand": 40, "clay": 20, "organic_matter": 2.0},
 )
-# → {"wilting_point": 0.122, "field_capacity": 0.253, ...}
+# → {"wilting_point": 0.134, "field_capacity": 0.274, ...}
 
 # Error envelope
 err = pedotri.ai.run(

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
@@ -10,6 +10,48 @@ import pytest
 from pedotri.errors import InvalidInputError
 from pedotri.uncertainty import Quantiles
 from pedotri.zonal import AggregateDistribution, zonal_aggregate
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.mark.parametrize("role", ["mean", "uncertainty", "mask"])
+@pytest.mark.parametrize("use_mask_band", [False, True])
+def test_missing_geotiff_pixel_excluded(tmp_path: Path, role: str, use_mask_band: bool) -> None:
+    rio = pytest.importorskip("rasterio")
+    from rasterio.transform import from_origin
+
+    path = tmp_path / "input.tif"
+    with rio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=2,
+        height=1,
+        count=1,
+        dtype="float32",
+        transform=from_origin(10, 50, 1, 1),
+        crs="EPSG:4326",
+        nodata=None if use_mask_band else 9999,
+    ) as ds:
+        ds.write(np.array([[0 if role == "uncertainty" else 100, 9999]], dtype="float32"), 1)
+        if use_mask_band:
+            ds.write_mask(np.array([[255, 0]], dtype="uint8"))
+    result = zonal_aggregate(
+        region=np.ones((1, 2), dtype=bool),
+        properties={
+            "soc": {
+                "mean": path if role == "mean" else np.full((1, 2), 100.0),
+                "uncertainty": path if role == "uncertainty" else 0,
+            }
+        },
+        mask=path if role == "mask" else None,
+        n_samples=5,
+        seed=2,
+    )
+    assert result.n_pixels_used == 1
+    assert result.mask_coverage == 0.5
+    assert result["soc"].mean == 100
 
 
 def _uniform_property(shape: tuple[int, int], mean: float, halfwidth: float) -> dict[str, Any]:
@@ -42,6 +84,18 @@ def test_aggregate_recovers_constant_mean() -> None:
     assert (agg["soc"].q95 - agg["soc"].q05) < 1.0
     assert agg.n_pixels_used == 1600
     assert agg.mask_coverage == 1.0
+
+
+def test_target_grid_rejects_mismatched_array_shape() -> None:
+    from pedotri.grid import TargetGrid
+
+    grid = TargetGrid.from_bounds((0, 0, 10, 10), resolution=1)
+    with pytest.raises(InvalidInputError, match="expected"):
+        zonal_aggregate(
+            properties={"x": {"mean": np.zeros((1, 1))}},
+            region=np.ones((1, 1), dtype=bool),
+            target_grid=grid,
+        )
 
 
 def test_aggregate_dispatches_two_properties_independently() -> None:

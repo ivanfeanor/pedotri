@@ -47,7 +47,7 @@ from pedotri.errors import InvalidInputError, PedotriError
 from pedotri.geometry import points_in_polygon
 from pedotri.registry import get_classification
 from pedotri.schema import Classification
-from pedotri.units import _convert_inputs
+from pedotri.units import _convert_inputs, _factor_to_percent
 
 if TYPE_CHECKING:
     from pedotri._types import FloatArray
@@ -116,6 +116,16 @@ class RasterClassification:
     def n_classes(self) -> int:
         """Number of registered classes in the active classification."""
         return len(self.keys)
+
+    def modal_codes(self) -> np.ndarray:
+        """Return the most probable class per pixel, or NODATA_CODE for an empty rank.
+
+        Monte Carlo ranks classes by their sampled frequency. The distance
+        method uses the class at the mean composition, stored in ``codes``.
+        """
+        if self.top_k_codes is not None:
+            return np.asarray(self.top_k_codes[0])
+        return self.codes
 
     def modal_confidence(self) -> np.ndarray:
         """Per-pixel confidence in a single scalar form.
@@ -188,8 +198,7 @@ def classify_array(
         clay: Clay fraction raster, same shape as ``sand``.
         classification: A registered 2-axis classification key
             (``"USDA"``, ``"GEPPA"``, …) or a :class:`Classification`
-            instance. Must use the ``(sand, clay)`` axis order — every
-            built-in 2-D classification does.
+            instance with sand and clay axes in either order.
         units: Units of the input rasters. ``"%"`` (default), ``"g/kg"``,
             or ``"g/g"``. Converted internally to percent before the
             point-in-polygon test.
@@ -219,13 +228,6 @@ def classify_array(
             classification — they would need a different input shape).
     """
     cls_obj = _resolve_classification(classification)
-    if len(cls_obj.axes) != 2:
-        raise PedotriError(
-            f"classify_array supports 2-axis classifications only; "
-            f"{cls_obj.key!r} has axes {cls_obj.axes}. For 1-D classifications "
-            f"such as KACHINSKY use pedotri.classify() directly on a flat array."
-        )
-
     sand_arr = np.asarray(sand, dtype=np.float64)
     clay_arr = np.asarray(clay, dtype=np.float64)
     if sand_arr.shape != clay_arr.shape:
@@ -260,32 +262,11 @@ def classify_array(
     if not valid.any():
         return codes, [cls.key for cls in cls_obj.classes]
 
-    flat_sand = sand_arr[valid]
-    flat_clay = clay_arr[valid]
-    points = np.column_stack([flat_sand, flat_clay])
-
-    # First-match-wins, mirroring _classify_polygons in classifier.py
-    # but emitting int codes directly so we never materialize a list of
-    # Python strings the size of the raster.
-    flat_codes = np.full(points.shape[0], NODATA_CODE, dtype=np.int16)
-    remaining = np.ones(points.shape[0], dtype=bool)
-    for idx, cls in enumerate(cls_obj.classes):
-        if not remaining.any():
-            break
-        assert cls.vertices is not None  # guarded by Classification._validate
-        sub_idx = np.flatnonzero(remaining)
-        inside = points_in_polygon(points[sub_idx], cls.vertices)
-        if not inside.any():
-            continue
-        hit_idx = sub_idx[inside]
-        flat_codes[hit_idx] = idx
-        remaining[hit_idx] = False
-
-    codes[valid] = flat_codes
+    codes[valid] = _classify_flat(sand_arr[valid], clay_arr[valid], cls_obj)
     return codes, [cls.key for cls in cls_obj.classes]
 
 
-def classify_array_with_uncertainty(  # noqa: PLR0912, PLR0915 — single-entry dispatcher
+def classify_array_with_uncertainty(  # noqa: PLR0915 — single-entry dispatcher
     sand_mean: FloatArray | np.ndarray,
     clay_mean: FloatArray | np.ndarray,
     *,
@@ -326,8 +307,7 @@ def classify_array_with_uncertainty(  # noqa: PLR0912, PLR0915 — single-entry 
             :class:`Classification` instance.
         method: ``"distance"`` (default, cheap) or ``"monte_carlo"``.
         units: Input units. Default ``"%"``; pass ``"g/kg"`` for SoilGrids
-            tiles. Applied to the mean rasters; quantile / σ rasters are
-            assumed to already share the mean's units.
+            tiles. Means, quantiles and σ must all use these units.
         mask: Optional boolean array, ``False`` cells are excluded.
         sum_tolerance: Forwarded to the underlying classification.
         n_samples: Number of Monte Carlo draws per pixel.
@@ -360,11 +340,6 @@ def classify_array_with_uncertainty(  # noqa: PLR0912, PLR0915 — single-entry 
             :func:`pedotri.classify` for those).
     """
     cls_obj = _resolve_classification(classification)
-    if len(cls_obj.axes) != 2:
-        raise PedotriError(
-            f"classify_array_with_uncertainty supports 2-axis classifications only; "
-            f"{cls_obj.key!r} has axes {cls_obj.axes}."
-        )
     if method not in ("distance", "monte_carlo"):
         raise InvalidInputError(f"Unknown method {method!r}. Use 'distance' or 'monte_carlo'.")
 
@@ -379,12 +354,17 @@ def classify_array_with_uncertainty(  # noqa: PLR0912, PLR0915 — single-entry 
     clay_sigma_arr = _resolve_axis_uncertainty("clay", clay_uncertainty, sand_arr.shape)
 
     if units != "%":
-        sand_arr = np.asarray(_convert_inputs(sand_arr, units), dtype=np.float64)
-        clay_arr = np.asarray(_convert_inputs(clay_arr, units), dtype=np.float64)
+        factor = _factor_to_percent(units)
+        sand_arr = sand_arr * factor
+        clay_arr = clay_arr * factor
+        sand_sigma_arr *= factor
+        clay_sigma_arr *= factor
 
     valid = (
         np.isfinite(sand_arr)
         & np.isfinite(clay_arr)
+        & np.isfinite(sand_sigma_arr)
+        & np.isfinite(clay_sigma_arr)
         & (sand_arr >= 0.0)
         & (sand_arr <= 100.0)
         & (clay_arr >= 0.0)
@@ -404,9 +384,6 @@ def classify_array_with_uncertainty(  # noqa: PLR0912, PLR0915 — single-entry 
     n_classes = len(keys)
     codes = np.full(sand_arr.shape, NODATA_CODE, dtype=np.int16)
 
-    if not valid.any():
-        return RasterClassification(codes=codes, keys=keys, method=method)
-
     flat_sand = sand_arr[valid]
     flat_clay = clay_arr[valid]
     flat_sand_sigma = sand_sigma_arr[valid]
@@ -422,6 +399,8 @@ def classify_array_with_uncertainty(  # noqa: PLR0912, PLR0915 — single-entry 
         confidence[valid] = confidence_flat.astype(np.float32)
         return RasterClassification(codes=codes, keys=keys, method=method, confidence=confidence)
 
+    if min(n_samples, top_k, chunk_pixels) < 1:
+        raise InvalidInputError("n_samples, top_k and chunk_pixels must be positive.")
     n_valid = int(valid.sum())
     work = n_valid * n_samples
     if work > _MC_WORK_BLOCK and not confirm:
@@ -520,27 +499,15 @@ def classify_geotiff(
 
     with rio.open(sand) as src_sand, rio.open(clay) as src_clay:
         _check_rasters_aligned(src_sand, src_clay)
-        sand_arr = src_sand.read(1).astype(np.float64)
-        clay_arr = src_clay.read(1).astype(np.float64)
-        sand_mask = (
-            np.asarray(src_sand.dataset_mask(), dtype=bool)
-            if src_sand.nodata is not None
-            else np.ones(sand_arr.shape, dtype=bool)
-        )
-        clay_mask = (
-            np.asarray(src_clay.dataset_mask(), dtype=bool)
-            if src_clay.nodata is not None
-            else np.ones(clay_arr.shape, dtype=bool)
-        )
+        sand_arr = _read_float_band(src_sand)
+        clay_arr = _read_float_band(src_clay)
         profile = src_sand.profile
 
-    combined_mask = sand_mask & clay_mask
     codes, keys = classify_array(
         sand_arr,
         clay_arr,
         classification=classification,
         units=units,
-        mask=combined_mask,
         sum_tolerance=sum_tolerance,
     )
 
@@ -586,8 +553,8 @@ def classify_geotiff_with_uncertainty(
     The returned :class:`RasterClassification` carries:
 
     - ``profile`` — a rasterio profile aligned with ``sand_mean``, ready
-      to feed into :func:`write_classified_geotiff` for the modal class
-      output.
+      to pass to :func:`write_classified_geotiff` together with
+      ``result.modal_codes()`` for a modal-class map.
     - method-specific outputs as documented on
       :func:`classify_array_with_uncertainty`.
     """
@@ -596,15 +563,11 @@ def classify_geotiff_with_uncertainty(
     with rio.open(sand_mean) as src_sand_mean, rio.open(clay_mean) as src_clay_mean:
         _check_rasters_aligned(src_sand_mean, src_clay_mean)
         profile = src_sand_mean.profile
-        sand_arr = src_sand_mean.read(1).astype(np.float64)
-        clay_arr = src_clay_mean.read(1).astype(np.float64)
-        sand_mask_band = np.asarray(src_sand_mean.dataset_mask(), dtype=bool)
-        clay_mask_band = np.asarray(src_clay_mean.dataset_mask(), dtype=bool)
+        sand_arr = _read_float_band(src_sand_mean)
+        clay_arr = _read_float_band(src_clay_mean)
 
     sand_unc = _read_uncertainty_paths(rio, sand_mean, sand_uncertainty, "sand")
     clay_unc = _read_uncertainty_paths(rio, sand_mean, clay_uncertainty, "clay")
-
-    combined_mask = sand_mask_band & clay_mask_band
 
     result = classify_array_with_uncertainty(
         sand_arr,
@@ -614,7 +577,6 @@ def classify_geotiff_with_uncertainty(
         classification=classification,
         method=method,
         units=units,
-        mask=combined_mask,
         sum_tolerance=sum_tolerance,
         n_samples=n_samples,
         seed=seed,
@@ -742,9 +704,8 @@ def write_probability_stack_geotiff(
     Output layout: ``2 × top_k`` bands. Bands ``1..top_k`` hold the
     class indices (``uint8``, ``255`` reserved for nodata, so up to
     255 classes are addressable). Bands ``top_k+1..2*top_k`` hold the
-    probabilities as ``uint8`` scaled by ``255`` (``0 = 0 %``,
-    ``255 = 100 %``). Pixels with a NODATA_CODE entry in the codes
-    band carry probability ``0`` in the matching probability band.
+    probabilities as ``uint8`` scaled by ``254`` (``0 = 0 %``,
+    ``254 = 100 %``). Empty ranks carry ``255`` in both bands.
 
     Dataset-level tags record the class-key mapping (``class_0``,
     ``class_1``, …) and the active top-k value. Each band's
@@ -786,7 +747,9 @@ def write_probability_stack_geotiff(
     n_bands = 2 * top_k
 
     code_bands = np.where(top_k_codes == NODATA_CODE, 255, top_k_codes).astype(np.uint8)
-    prob_bands = np.clip(top_k_probs * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    prob_bands = np.where(
+        top_k_codes == NODATA_CODE, 255, np.clip(top_k_probs * 254.0 + 0.5, 0, 254)
+    ).astype(np.uint8)
 
     out_profile = dict(profile)
     out_profile.update(
@@ -802,11 +765,11 @@ def write_probability_stack_geotiff(
             dst.set_band_description(k + 1, f"rank_{k + 1}_class")
         for k in range(top_k):
             dst.write(prob_bands[k], top_k + k + 1)
-            dst.set_band_description(top_k + k + 1, f"rank_{k + 1}_prob_x255")
+            dst.set_band_description(top_k + k + 1, f"rank_{k + 1}_prob_x254")
         dst.update_tags(
             top_k=str(top_k),
             class_count=str(len(keys)),
-            prob_scale="uint8 / 255",
+            prob_scale="uint8 / 254",
             **{f"class_{i}": key for i, key in enumerate(keys)},
         )
 
@@ -1110,6 +1073,11 @@ def write_features_shapefile(
             )
 
 
+def _read_float_band(src: Any) -> np.ndarray:
+    """Read the first band and represent invalid pixels as NaN."""
+    return np.asarray(src.read(1, masked=True).astype(np.float64).filled(np.nan))
+
+
 def _read_uncertainty_paths(
     rio: Any,
     reference_path: Path | str,
@@ -1131,7 +1099,7 @@ def _read_uncertainty_paths(
     def _read(path: Path | str) -> np.ndarray:
         with rio.open(path) as src_q, rio.open(reference_path) as src_ref:
             _check_rasters_aligned(src_q, src_ref)
-            return np.asarray(src_q.read(1).astype(np.float64))
+            return _read_float_band(src_q)
 
     # (q05_path, q95_path) — common SoilGrids shape.
     if (
@@ -1185,6 +1153,11 @@ def _resolve_axis_uncertainty(
         ) from exc
 
 
+def _raster_points(sand: np.ndarray, clay: np.ndarray, cls_obj: Classification) -> np.ndarray:
+    """Place the two named fractions in the classification's polygon axis order."""
+    return np.column_stack((sand, clay) if cls_obj.axes[0] == "sand" else (clay, sand))
+
+
 def _classify_flat(
     sand_flat: np.ndarray,
     clay_flat: np.ndarray,
@@ -1192,10 +1165,9 @@ def _classify_flat(
 ) -> np.ndarray:
     """First-match-wins classification on flat arrays.
 
-    Mirrors the inline loop in :func:`classify_array` so the uncertainty
-    path can call it on chunks without rebuilding the masking logic.
+    Receives valid sand and clay values, including Monte Carlo samples.
     """
-    points = np.column_stack([sand_flat, clay_flat])
+    points = _raster_points(sand_flat, clay_flat, cls_obj)
     flat_codes = np.full(points.shape[0], NODATA_CODE, dtype=np.int16)
     remaining = np.ones(points.shape[0], dtype=bool)
     for idx, cls in enumerate(cls_obj.classes):
@@ -1232,7 +1204,7 @@ def _distance_confidence_flat(
     classified = codes != NODATA_CODE
     if not classified.any():
         return confidence
-    points = np.column_stack([sand_flat, clay_flat])
+    points = _raster_points(sand_flat, clay_flat, cls_obj)
     for idx, cls in enumerate(cls_obj.classes):
         assigned = classified & (codes == idx)
         if not assigned.any():
@@ -1357,10 +1329,15 @@ def _require_fiona() -> Any:
 
 def _resolve_classification(c: str | Classification) -> Classification:
     if isinstance(c, str):
-        return get_classification(c)
-    if isinstance(c, Classification):
-        return c
-    raise TypeError(f"classification must be a str or Classification, got {type(c).__name__}.")
+        c = get_classification(c)
+    if not isinstance(c, Classification):
+        raise TypeError(f"classification must be a str or Classification, got {type(c).__name__}.")
+    if set(c.axes) != {"sand", "clay"}:
+        raise PedotriError(
+            f"Raster classification requires a 2-axis sand and clay scheme; "
+            f"{c.key!r} uses {c.axes}. For other axes, use pedotri.classify()."
+        )
+    return c
 
 
 def _require_rasterio() -> Any:

@@ -105,7 +105,7 @@ def register_classification(
     key = c.key.upper()
     with _lock:
         _ensure_entry_points_loaded()
-        if not overwrite and key in _registry:
+        if not overwrite and (key in _registry or key in _discover_builtin_keys()):
             raise ClassificationError(
                 f"Classification {key!r} is already registered. Pass overwrite=True to replace it."
             )
@@ -145,6 +145,7 @@ def _ensure_entry_points_loaded() -> None:
     except Exception:
         return
 
+    builtin_keys = _discover_builtin_keys()
     for ep in eps:
         try:
             factory = ep.load()
@@ -153,4 +154,6 @@ def _ensure_entry_points_loaded() -> None:
         except Exception:
             # A misbehaving plugin should never break the registry for everyone.
             continue
-        _registry.setdefault(c.key.upper(), c)
+        key = c.key.upper()
+        if key not in builtin_keys:
+            _registry.setdefault(key, c)

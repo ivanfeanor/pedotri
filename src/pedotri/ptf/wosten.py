@@ -85,7 +85,7 @@ def wosten(
     silt: float | int,
     clay: float | int,
     *,
-    organic_matter: float | int = ...,
+    organic_matter: float | int | None = ...,
     bulk_density: float | int = ...,
     topsoil: bool = ...,
     units: str = ...,
@@ -98,7 +98,7 @@ def wosten(
     silt: ArrayLike,
     clay: ArrayLike,
     *,
-    organic_matter: ArrayLike | float | int = ...,
+    organic_matter: ArrayLike | float | int | None = ...,
     bulk_density: ArrayLike | float | int = ...,
     topsoil: bool = ...,
     units: str = ...,
@@ -110,7 +110,7 @@ def wosten(
     silt: ScalarOrArrayLike,
     clay: ScalarOrArrayLike,
     *,
-    organic_matter: ScalarOrArrayLike = 1.0,
+    organic_matter: ScalarOrArrayLike | None = None,
     bulk_density: ScalarOrArrayLike = 1.4,
     topsoil: bool = True,
     units: str = "%",
@@ -144,7 +144,10 @@ def wosten(
         sand = _convert_inputs(sand, units)
         silt = _convert_inputs(silt, units)
         clay = _convert_inputs(clay, units)
-        organic_matter = _convert_inputs(organic_matter, units)
+        if organic_matter is not None:
+            organic_matter = _convert_inputs(organic_matter, units)
+    if organic_matter is None:
+        organic_matter = 1.0  # default in percent for all input units
     sand_arr, silt_arr, clay_arr, om_arr, d_arr, scalar = _coerce(
         sand, silt, clay, organic_matter, bulk_density
     )

@@ -29,9 +29,11 @@ from __future__ import annotations
 
 import base64 as _base64
 from collections.abc import Callable
+from importlib.util import find_spec
 from typing import Any, cast
 
 import pedotri
+from pedotri.classifier import _classify_sand_clay
 from pedotri.errors import (
     ClassificationError,
     InvalidInputError,
@@ -71,7 +73,7 @@ def _classify_soil_schema() -> dict[str, Any]:
         "name": "classify_soil",
         "description": (
             "Classify a soil sample on the sand-silt-clay simplex. "
-            "Use for any 2-D classification (USDA, FAO, GEPPA, KA5, etc.). "
+            "Use for 2-D classifications of sand, silt and clay (USDA, FAO, GEPPA, KA5, etc.). "
             "For 1-D classifications like Kachinsky, use classify_soil_1d. "
             "Default input units are percent (0-100); silt is implicit "
             "(silt = 100 - sand - clay). Pass units='g/kg' or units='g/g' "
@@ -177,9 +179,11 @@ def _classify_point_schema() -> dict[str, Any]:
             "and lat coordinates, in which case SoilGrids 2.0 is queried "
             "for sand and clay mean+Q05+Q95 at the given depth and used "
             "to drive an uncertainty-aware classification. Passing both "
-            "modes simultaneously is an error. When uncertainty data is "
-            "available, the result includes per-class probabilities, "
-            "Shannon entropy, and a modal-class confidence score."
+            "modes simultaneously is an error. Uncertainty requires a scheme with sand and "
+            "clay axes. The returned key classifies the mean composition. "
+            "For Monte Carlo, confidence is the largest named-class probability. "
+            "Find its class in the probabilities mapping. An empty mapping means "
+            "all draws were unclassified."
         ),
         "input_schema": {
             "type": "object",
@@ -405,7 +409,7 @@ def _wosten_schema() -> dict[str, Any]:
                     "exclusiveMinimum": 0,
                     "description": (
                         "Organic-matter fraction, strictly positive. "
-                        "Default units: percent. Default value 1.0."
+                        "Default units: percent. Default value 1.0 %."
                     ),
                 },
                 "bulk_density": {
@@ -564,15 +568,10 @@ def _h_classify_soil(args: dict[str, Any]) -> dict[str, Any]:
     classification = _require(args, "classification", str)
     locale = args.get("locale")
     units = args.get("units", "%")
-    result = pedotri.classify(
-        float(sand),
-        float(clay),
-        classification,
-        detailed=True,
-        locale=locale,
-        units=units,
+    result = _classify_sand_clay(
+        float(sand), float(clay), pedotri.get_classification(classification), locale, units
     )
-    return cast("dict[str, Any]", result.to_dict())
+    return result.to_dict()
 
 
 def _h_classify_point(args: dict[str, Any]) -> dict[str, Any]:
@@ -604,6 +603,14 @@ def _h_classify_point(args: dict[str, Any]) -> dict[str, Any]:
     method = args.get("method", "distance")
     n_samples = int(args.get("n_samples", 1000))
     seed = args.get("seed")
+
+    scheme = pedotri.get_classification(classification)
+    has_quantiles = any(key in args for key in ("sand_q05", "sand_q95", "clay_q05", "clay_q95"))
+    if (has_coords or has_quantiles) and set(scheme.axes) != {"sand", "clay"}:
+        raise InvalidInputError(
+            f"Point classification with sand/clay quantiles requires sand and clay axes. "
+            f"{scheme.key} uses {scheme.axes!r}."
+        )
 
     if has_coords:
         lon = _require(args, "lon", (int, float))
@@ -669,14 +676,7 @@ def _h_classify_point(args: dict[str, Any]) -> dict[str, Any]:
             **classify_kwargs,
         )
     else:
-        # No uncertainty data → deterministic classification path.
-        result = pedotri.classify(
-            float(sand),
-            float(clay),
-            classification,
-            detailed=True,
-            locale=locale,
-        )
+        result = _classify_sand_clay(float(sand), float(clay), scheme, locale, "%")
     return cast("dict[str, Any]", result.to_dict())
 
 
@@ -733,7 +733,7 @@ def _h_classification_info(args: dict[str, Any]) -> dict[str, Any]:
 def _h_saxton_rawls(args: dict[str, Any]) -> dict[str, Any]:
     sand = float(_require(args, "sand", (int, float)))
     clay = float(_require(args, "clay", (int, float)))
-    om = float(args.get("organic_matter", 1.0))
+    om = float(args["organic_matter"]) if "organic_matter" in args else None
     df = float(args.get("density_factor", 1.0))
     units = args.get("units", "%")
     return saxton_rawls(sand, clay, om, density_factor=df, units=units).to_dict()
@@ -743,7 +743,7 @@ def _h_wosten(args: dict[str, Any]) -> dict[str, Any]:
     sand = float(_require(args, "sand", (int, float)))
     silt = float(_require(args, "silt", (int, float)))
     clay = float(_require(args, "clay", (int, float)))
-    om = float(args.get("organic_matter", 1.0))
+    om = float(args["organic_matter"]) if "organic_matter" in args else None
     bd = float(args.get("bulk_density", 1.4))
     topsoil = bool(args.get("topsoil", True))
     units = args.get("units", "%")
@@ -824,10 +824,10 @@ def _try_render_png(
     # matplotlib is an optional extra ([mcp] bundles it); defer the
     # import so a bare `pip install pedotri` doesn't fail on this
     # module.
-    try:
-        from pedotri.plot import render_png
-    except ModuleNotFoundError:
+    if find_spec("matplotlib") is None:
         return None
+    from pedotri.plot import render_png
+
     return render_png(
         classification,
         points=points,

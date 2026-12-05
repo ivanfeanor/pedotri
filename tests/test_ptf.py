@@ -28,21 +28,27 @@ def test_saxton_rawls_broadcasts_organic_matter() -> None:
     assert len(rs) == 2
 
 
-def test_saxton_rawls_sandy_loam_in_expected_range() -> None:
-    """A typical sandy loam (S=65, C=10, OM=2.5) should fall in the
-    well-known ballpark: low WP, moderate FC, high K_s.
+@pytest.mark.parametrize(
+    ("sand", "clay", "wp", "fc", "sat", "conductivity"),
+    [(65, 10, 0.08, 0.18, 0.45, 50.3), (40, 20, 0.14, 0.28, 0.46, 15.5)],
+)
+def test_saxton_rawls_matches_table_3(
+    sand: int, clay: int, wp: float, fc: float, sat: float, conductivity: float
+) -> None:
+    """Table 3 (Saxton & Rawls 2006) uses 2.5% OM and unadjusted density."""
+    result = saxton_rawls(sand, clay, organic_matter=2.5)
+    assert result.wilting_point == pytest.approx(wp, abs=0.005)
+    assert result.field_capacity == pytest.approx(fc, abs=0.005)
+    assert result.saturation == pytest.approx(sat, abs=0.005)
+    assert result.saturated_conductivity == pytest.approx(conductivity, abs=0.1)
 
-    Tolerances are deliberately loose. Saxton-Rawls 2006 Table 1 is
-    derived from the same regressions implemented here, but the table
-    values are rounded and use representative class centroids, so
-    point-by-point comparison drifts by a few hundredths.
-    """
-    r = saxton_rawls(sand=65, clay=10, organic_matter=2.5)
-    assert 0.03 < r.wilting_point < 0.10
-    assert 0.12 < r.field_capacity < 0.22
-    assert 0.35 < r.saturation < 0.50
-    assert r.available_water > 0.05
-    assert r.saturated_conductivity > 10  # mm/h, well-drained sandy
+
+@pytest.mark.parametrize(("units", "scale"), [("g/kg", 10.0), ("g/g", 0.01)])
+def test_om_defaults_to_one_percent_in_all_units(units: str, scale: float) -> None:
+    assert saxton_rawls(60 * scale, 10 * scale, units=units) == saxton_rawls(60, 10, 1)
+    assert wosten(60 * scale, 30 * scale, 10 * scale, units=units) == wosten(
+        60, 30, 10, organic_matter=1
+    )
 
 
 def test_saxton_rawls_clay_in_expected_range() -> None:

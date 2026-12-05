@@ -20,8 +20,10 @@ pedotri.classify(600, 200, "USDA", units="g/kg")       # g/kg
 pedotri.classify(0.6, 0.2, "USDA", units="g/g")        # mass fraction
 
 # Saxton-Rawls with OM in g/kg
-saxton_rawls(sand=40, clay=20, organic_matter=20, units="g/kg")
+saxton_rawls(sand=400, clay=200, organic_matter=20, units="g/kg")
 ```
+
+Supply standard deviations and quantile bounds in the same units as the measured fractions. For example, 30 g/kg of sand uncertainty is 3 percentage points. Both pedotransfer functions assume 1% organic matter when the argument is omitted, for every input unit.
 
 Valid identifiers:
 

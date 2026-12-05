@@ -594,3 +594,29 @@ def test_correlated_field_rejects_non_positive_range() -> None:
             correlation_range=0.0,
             n_samples=5,
         )
+
+
+@pytest.mark.parametrize("method", ["distance", "monte_carlo"])
+@pytest.mark.parametrize("quantiles", [False, True])
+@pytest.mark.parametrize(("units", "scale"), [("g/kg", 10.0), ("g/g", 0.01)])
+def test_unit_equivalence_for_fraction_uncertainties(
+    method: str, quantiles: bool, units: str, scale: float
+) -> None:
+    def classify_in(unit: str, factor: float) -> pedotri.ClassifyResult:
+        result = pedotri.classify(
+            40 * factor,
+            20 * factor,
+            "USDA",
+            units=unit,
+            sand_uncertainty=Quantiles(35 * factor, 45 * factor) if quantiles else 3 * factor,
+            clay_uncertainty=Quantiles(15 * factor, 25 * factor) if quantiles else 3 * factor,
+            method=method,
+            seed=123,
+        )
+        assert isinstance(result, pedotri.ClassifyResult)
+        return result
+
+    expected = classify_in("%", 1.0)
+    actual = classify_in(units, scale)
+    assert actual.confidence == pytest.approx(expected.confidence)
+    assert actual.probabilities == expected.probabilities

@@ -11,7 +11,7 @@ The implementation follows the equations in:
     Soil Science Society of America Journal, 70(5): 1569-1578.
 
 Inputs are *percentages* (0-100) to match :func:`pedotri.classify`;
-the formulas use fractions internally.
+the regressions use fractional sand and clay and percent organic matter.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ class SaxtonRawlsResult:
 def saxton_rawls(
     sand: float | int,
     clay: float | int,
-    organic_matter: float | int = ...,
+    organic_matter: float | int | None = ...,
     *,
     density_factor: float = ...,
     units: str = ...,
@@ -87,7 +87,7 @@ def saxton_rawls(
 def saxton_rawls(
     sand: ArrayLike,
     clay: ArrayLike,
-    organic_matter: ArrayLike | float | int = ...,
+    organic_matter: ArrayLike | float | int | None = ...,
     *,
     density_factor: float = ...,
     units: str = ...,
@@ -97,7 +97,7 @@ def saxton_rawls(
 def saxton_rawls(
     sand: ScalarOrArrayLike,
     clay: ScalarOrArrayLike,
-    organic_matter: ScalarOrArrayLike = 1.0,
+    organic_matter: ScalarOrArrayLike | None = None,
     *,
     density_factor: float = 1.0,
     units: str = "%",
@@ -142,12 +142,15 @@ def saxton_rawls(
     if units != "%":
         sand = _convert_inputs(sand, units)
         clay = _convert_inputs(clay, units)
-        organic_matter = _convert_inputs(organic_matter, units)
+        if organic_matter is not None:
+            organic_matter = _convert_inputs(organic_matter, units)
+    if organic_matter is None:
+        organic_matter = 1.0  # default in percent for all input units
     sand_arr, clay_arr, om_arr, scalar = _coerce(sand, clay, organic_matter)
 
     s = sand_arr / 100.0
     c = clay_arr / 100.0
-    om = om_arr / 100.0
+    om = om_arr
 
     # --- θ_1500: water content at 1500 kPa (permanent wilting point) ---
     theta_1500t = (

@@ -252,3 +252,15 @@ def test_align_to_grid_rejects_empty_sources() -> None:
 def test_resampling_methods_constant_includes_expected() -> None:
     for required in ("nearest", "bilinear", "average"):
         assert required in RESAMPLING_METHODS
+
+
+@pytest.mark.parametrize("replacement", [None, np.nan])
+def test_matching_grid_respects_nodata_metadata_and_override(replacement: float | None) -> None:
+    pytest.importorskip("rasterio")
+    src = np.array([[42.0, -9999.0]], dtype="float32")
+    profile = _wgs84_profile(2, 1, res=1.0)
+    grid = TargetGrid.from_profile(profile)
+    out, info = reproject_to_grid(src, profile, grid, dst_nodata=replacement)
+    expected = -9999.0 if replacement is None else replacement
+    np.testing.assert_equal(info["nodata"], expected)
+    np.testing.assert_equal(out, [[42.0, expected]])

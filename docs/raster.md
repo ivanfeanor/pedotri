@@ -68,11 +68,29 @@ Pixels are skipped (coded `NODATA_CODE`) when:
 - `sand + clay > 100 + sum_tolerance` (default tolerance 5 pp,
   matches the typical SoilGrids per-pixel inconsistency).
 - A user-supplied `mask` argument is `False` at that pixel.
+- A GeoTIFF measurement or uncertainty band marks the pixel as nodata
+  through its band mask or nodata value.
 
 For SoilGrids, where the three independently-modelled fractions don't
 always sum to exactly 1000 g/kg, the default tolerance is what you
 want. Pass `sum_tolerance=float("inf")` to disable the check entirely
 if you have tightly-summed data.
+
+## Uncertainty and probability maps
+
+Pass means and uncertainties in the same `units`, including standard deviations
+and both ends of a `Quantiles` interval. On a Monte Carlo result, `result.codes`
+classifies the mean composition. Use `result.modal_codes()` to map the most
+frequent class among the draws and `result.modal_confidence()` for its probability.
+If every draw is unclassified, `modal_codes()` returns `-1`, `modal_confidence()`
+returns `NaN`, and `unclassified_probability` is 1. A masked pixel has `NaN`
+for both confidence and unclassified probability.
+
+`write_probability_stack_geotiff` writes class codes in the first half of the bands
+and their probabilities in the second half. On new files, a probability byte
+of `254` means certainty, and `255` marks a missing rank in either band.
+Read the dataset's `prob_scale` tag when decoding files. Earlier versions used
+a divisor of 255 and encoded certainty with the nodata byte.
 
 ## Performance
 

@@ -153,8 +153,8 @@ def main() -> None:
     distance = classify_array_with_uncertainty(
         sand_mean,
         clay_mean,
-        sand_sigma=sand_sigma,
-        clay_sigma=clay_sigma,
+        sand_uncertainty=sand_sigma,
+        clay_uncertainty=clay_sigma,
         classification="USDA",
         method="distance",
     )
@@ -163,8 +163,8 @@ def main() -> None:
     mc = classify_array_with_uncertainty(
         sand_mean,
         clay_mean,
-        sand_sigma=sand_sigma,
-        clay_sigma=clay_sigma,
+        sand_uncertainty=sand_sigma,
+        clay_uncertainty=clay_sigma,
         classification="USDA",
         method="monte_carlo",
         n_samples=N_SAMPLES,
@@ -176,13 +176,14 @@ def main() -> None:
     class_png = OUT_DIR / "uncertainty_demo_class.png"
     class_profile = dict(profile)
     class_profile.update(dtype="int16", nodata=-1, count=1, compress="deflate")
-    write_classified_geotiff(class_tif, mc.codes, profile=class_profile, keys=mc.keys)
+    modal = mc.modal_codes()
+    write_classified_geotiff(class_tif, modal, profile=class_profile, keys=mc.keys)
 
     from pedotri.raster import render_classified_png
 
     render_classified_png(
         class_png,
-        mc.codes,
+        modal,
         keys=mc.keys,
         title="USDA modal class (synthetic SoilGrids-style patch)",
         figsize=(8.0, 6.5),
@@ -230,10 +231,8 @@ def main() -> None:
     print(f"Wrote outputs to {OUT_DIR}/:")
     for path in sorted(OUT_DIR.glob("uncertainty_demo_*")):
         print(f"  {path.name:42s} {path.stat().st_size:>10,} bytes")
-    classified = mc.codes != -1
-    print(
-        f"\nClasses present (modal): {sorted({mc.keys[c] for c in mc.codes[classified].tolist()})}"
-    )
+    classified = modal != -1
+    print(f"\nClasses present (modal): {sorted({mc.keys[c] for c in modal[classified].tolist()})}")
     print(
         f"Confidence (distance) — min={float(np.nanmin(distance.confidence)):.3f}, "
         f"mean={float(np.nanmean(distance.confidence)):.3f}, "

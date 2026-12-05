@@ -10,6 +10,8 @@ key = "INTERNATIONAL"
 axes = ["sand", "clay"]
 default_locale = "en"
 reference = "Leeper, G.W. and Uren, N.C. (1993). Soil Science: An Introduction (5th ed.). Melbourne University Press, Carlton."
+url = "https://www.christopherteh.com/tal/talcode.html"
+# Numeric boundaries from international.dat in Teh's TAL schemes.zip (2002).
 description = "Eleven-class international texture triangle. Sand 0.02-2.0 mm, silt 0.002-0.02 mm, clay <0.002 mm — the 0.02 mm sand-silt boundary differs from USDA's 0.05 mm cutoff."
 
 [meta.names]
@@ -131,7 +133,7 @@ pt = "areia"
 [[class]]
 key = "loamy_sand"
 group = "coarse"
-vertices = [[63, 12], [75, 0], [95.5, 0], [88.25, 8.5], [78, 10]]
+vertices = [[63, 12], [75, 0], [92.5, 0], [88.25, 8.5], [78, 10]]
 [class.names]
 en = "loamy sand"
 fr = "sable limoneux"
@@ -143,7 +145,7 @@ pt = "areia franca"
 [[class]]
 key = "sandy_loam"
 group = "moderately_coarse"
-vertices = [[70, 21], [78, 10], [88.3, 8.5], [92, 8], [83, 17]]
+vertices = [[70, 21], [78, 10], [88.25, 8.5], [92, 8], [83, 17]]
 [class.names]
 en = "sandy loam"
 fr = "limon sableux"

@@ -9,9 +9,7 @@ admit: a "clay loam" in USDA is *not* the same physical material as a
 get from a PTF will reflect whichever system the regression was
 trained on.
 
-Pedotri ships 14 built-in classifications. Here is what each one is
-actually good for, the regions it was designed against, and the
-gotchas you'll hit if you use it outside that intended scope.
+Pedotri includes 15 national and international schemes and one legacy key for reproducing historical Polish results.
 
 ## Triangle (2-D) classifications
 
@@ -29,7 +27,8 @@ gotchas you'll hit if you use it outside that intended scope.
 | **NORTHCOTE** | Australia | Australian agronomy, especially heavy clays. Fine subdivision of the high-clay corner. | Less useful in sandy / loamy soils. |
 | **CHINA** | China (GB/T 17296-2009) | Chinese national soil-survey data. | The 6-class split is closer to FAO's grouping than USDA's. |
 | **EMBRAPA** | Brazil (SiBCS) | Brazilian agronomy / EMBRAPA datasets. | 5 classes — coarse; mostly used as a grouping after measurement. |
-| **PTG** | Poland | Polish soil-survey data (PTG 2008). | Six classes, regional vocabulary. |
+| **PTG** | Poland | Assigning one of the 16 PTG 2008 texture subgroups. | Sand subfraction measurements are needed for further grain-size qualifiers. |
+| **PTG_LEGACY** | Poland | Reproducing the six-group approximation shipped in pedotri 0.4.1. | Reclassify from sand and clay percentages when migrating to PTG 2008. |
 
 ## One-axis (1-D) classifications
 

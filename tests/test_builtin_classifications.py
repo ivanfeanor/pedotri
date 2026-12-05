@@ -31,6 +31,7 @@ _BUILTIN = [
     "kachinsky",
     "northcote",
     "ptg",
+    "ptg_legacy",
     "china",
     "avery",
     "rus2004",
@@ -272,20 +273,63 @@ def test_northcote_has_16_classes() -> None:
 # --- PTG (Poland) -------------------------------------------------------
 
 
-def test_ptg_reference_points() -> None:
-    assert pedotri.classify(95, 2, "PTG") == "pl"
-    assert pedotri.classify(75, 5, "PTG") == "ps"
-    assert pedotri.classify(60, 20, "PTG") == "gp"
-    assert pedotri.classify(30, 20, "PTG") == "gl"
-    assert pedotri.classify(30, 40, "PTG") == "gc"
-    assert pedotri.classify(10, 70, "PTG") == "i"
+@pytest.mark.parametrize(
+    ("sand", "clay", "key"),
+    [
+        (96, 2, "pl"),
+        (89, 4, "ps"),
+        (80, 5, "pg"),
+        (73, 12, "gp"),
+        (52, 4, "gp"),
+        (60, 10, "gl"),
+        (60, 25, "gpi"),
+        (40, 20, "gz"),
+        (30, 32, "gi"),
+        (10, 32, "gpyi"),
+        (28, 8, "pyg"),
+        (8, 6, "pyz"),
+        (15, 20, "pyi"),
+        (52, 42, "ip"),
+        (8, 46, "ipy"),
+        (29, 46, "iz"),
+        (10, 70, "ic"),
+        # Table 2 assigns equality to one side of each shared edge.
+        (94, 4, "pl"),  # silt + 2 * clay = 10
+        (88, 6, "ps"),  # silt + 1.5 * clay = 15
+        (75, 5, "pg"),  # silt + 2 * clay = 30
+        (65, 12, "gp"),  # 65% sand
+        (52, 15, "gl"),  # 52% sand
+        (50, 22, "gpi"),  # 28% silt
+        (45, 40, "ip"),  # 45% sand
+        (10, 50, "iz"),  # 40% silt
+    ],
+)
+def test_ptg_table_2_subgroups(sand: float, clay: float, key: str) -> None:
+    assert pedotri.classify(sand, clay, "PTG") == key
 
 
 def test_ptg_default_locale_is_polish() -> None:
     c = _load("ptg")
     assert c.default_locale == "pl"
     assert c.class_by_key("pl").name("pl") == "piasek luźny"
-    assert c.class_by_key("i").name("pl") == "ił"
+    assert c.class_by_key("ps").name("pl") == "piasek słabogliniasty"
+    assert c.class_by_key("pg").name("pl") == "piasek gliniasty"
+
+
+def test_ptg_legacy_reproduces_six_group_outputs() -> None:
+    assert pedotri.classify([95, 75, 60, 30, 30, 10], [2, 5, 20, 20, 40, 70], "PTG_LEGACY") == [
+        "pl",
+        "ps",
+        "gp",
+        "gl",
+        "gc",
+        "i",
+    ]
+
+
+def test_international_tal_sandy_loam_at_previous_coverage_gap() -> None:
+    # Inside TAL's sandy loam polygon, just above the loamy sand edge.
+    assert pedotri.classify(83.1375, 9.25, "INTERNATIONAL") == "sandy_loam"
 
 
 # --- China (GB/T 17296) -------------------------------------------------

@@ -13,6 +13,10 @@ pedotri.classify(40, 30, "MY_SCHEME")
 
 `register_classification` accepts a path, raw TOML bytes, a pre-parsed dict, or a `Classification` instance.
 
+Keys are case-insensitive. Built-in keys are reserved even before their definitions are loaded.
+To replace one explicitly for the current process, use `register_classification(source, overwrite=True)`.
+Call `unregister_classification(key)` to restore the bundled definition.
+
 ## Distributing as a plugin
 
 Third-party packages can ship classifications without users having to call `register_classification`. Add an entry point in the `pedotri.classifications` group of your `pyproject.toml`:
@@ -22,7 +26,7 @@ Third-party packages can ship classifications without users having to call `regi
 MY_SCHEME = "my_package:get_classification"
 ```
 
-The referenced callable receives no arguments and must return either a `Classification` instance or anything that `load_classification` accepts (path, bytes, or dict). pedotri discovers and registers the classification on first use.
+The referenced callable receives no arguments and must return either a `Classification` instance or anything that `load_classification` accepts (path, bytes, or dict). pedotri discovers and registers the classification on first use. Give each plugin its own key. A bundled classification takes precedence when a plugin declares the same key.
 
 ## TOML schema
 

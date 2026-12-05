@@ -34,9 +34,7 @@ once the analyst tries to plot it on the receiving system's triangle.
 
 **What pedotri does:**
 
-- Ships **15 classifications** as built-ins, so you don't have to
-  guess what someone else's "loam" means — you can re-classify the
-  sample under the convention you actually want.
+- Ships 15 schemes and a legacy Polish approximation. Choose the classification used by the source survey when reproducing a texture label.
 - Provides `pedotri.psd.convert(..., source=, target=)` to convert
   the (sand, silt, clay) triple between the four sand-cutoff
   conventions (USDA / FAO / ISSS / KA5). The conversion is a

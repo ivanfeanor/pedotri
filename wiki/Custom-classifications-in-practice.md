@@ -1,6 +1,6 @@
 # Custom classifications in practice
 
-When the 14 built-in classifications don't fit your data — a local
+When the built-in classifications don't fit your data — a local
 soil-survey convention, an in-house quality grouping, or a research-
 specific 2-class threshold — pedotri lets you ship your own as a TOML
 file and register it at runtime or via package entry points.

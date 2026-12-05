@@ -57,6 +57,19 @@ def test_register_rejects_duplicate_without_overwrite() -> None:
         pedotri.register_classification(_CUSTOM_TOML)
 
 
+def test_builtin_requires_explicit_overwrite_before_first_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reg, "_registry", {})
+    source = _CUSTOM_TOML.replace(b"MYCUSTOM", b"usda")
+    with pytest.raises(ClassificationError, match="already registered"):
+        pedotri.register_classification(source)
+    pedotri.register_classification(source, overwrite=True)
+    assert pedotri.classify(40, 30, "USDA") == "stuff"
+    pedotri.unregister_classification("USDA")
+    assert pedotri.classify(40, 30, "USDA") == "clay_loam"
+
+
 def test_register_allows_overwrite() -> None:
     pedotri.register_classification(_CUSTOM_TOML)
     pedotri.register_classification(_CUSTOM_TOML, overwrite=True)
@@ -109,6 +122,14 @@ def _reset_entry_point_state() -> object:
     reg._registry.pop("PLUGIN_OK", None)
     reg._registry.pop("PLUGIN_OBJECT", None)
     reg._state["entry_points_loaded"] = False
+
+
+@pytest.mark.usefixtures("_reset_entry_point_state")
+def test_plugin_cannot_shadow_unloaded_builtin(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reg, "_registry", {})
+    source = _CUSTOM_TOML.replace(b"MYCUSTOM", b"USDA")
+    monkeypatch.setattr(reg, "entry_points", lambda group: [_FakeEntryPoint("USDA", source)])
+    assert pedotri.classify(40, 30, "USDA") == "clay_loam"
 
 
 @pytest.mark.usefixtures("_reset_entry_point_state")

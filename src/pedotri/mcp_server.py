@@ -38,7 +38,7 @@ _INSTRUCTIONS = (
     "pedotri is a soil texture classification and pedotransfer toolkit. "
     "Useful for any question that starts from sand / silt / clay "
     "percentages (or physical-clay percentage for Kachinsky): you can "
-    "classify the soil under any of ~14 worldwide systems, estimate "
+    "classify the soil under the registered regional and international schemes, estimate "
     "water-retention properties from texture, convert between "
     "particle-size standards, and render texture diagrams as SVG. Call "
     "list_classifications and classification_info to discover what is "

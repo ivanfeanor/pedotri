@@ -94,6 +94,28 @@ def test_saxton_rawls_rejects_nan() -> None:
         saxton_rawls([60, float("nan")], [10, 10])
 
 
+@pytest.mark.parametrize(
+    ("sand", "clay", "om", "factor"),
+    [
+        (40, 20, 30, 1.0),  # saturation exceeds the soil volume
+        (100, 0, 0, 1.0),  # negative wilting point
+        (0, 100, 2.5, 1.0),  # field capacity below wilting point
+        (40, 20, 2.0, 2.0),  # compaction puts saturation below field capacity
+    ],
+)
+def test_saxton_rawls_rejects_nonphysical_water_contents(
+    sand: int, clay: int, om: float, factor: float
+) -> None:
+    with pytest.raises(InvalidInputError, match="water contents"):
+        saxton_rawls(sand, clay, om, density_factor=factor)
+
+
+@pytest.mark.parametrize("factor", [0.0, -0.5, float("nan"), float("inf")])
+def test_saxton_rawls_requires_positive_finite_density_factor(factor: float) -> None:
+    with pytest.raises(InvalidInputError, match="density_factor"):
+        saxton_rawls(40, 20, 2.0, density_factor=factor)
+
+
 # --- Wösten 1999 ---------------------------------------------------------
 
 
